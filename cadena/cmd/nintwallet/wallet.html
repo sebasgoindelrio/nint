@@ -1,0 +1,32 @@
+<!doctype html><html lang="es"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>NINT · Wallet local</title>
+<link rel="stylesheet" href="/wallet.css">
+<h1>Wallet de NINT</h1>
+<p>Red local · fondos de prueba sin valor</p>
+<button id="connect">Conectar Keplr</button>
+<p id="account"></p>
+<form id="send" hidden>
+<label for="destination">Dirección de destino</label>
+<input id="destination" required>
+<label for="amount">Cantidad en NINT</label>
+<input id="amount" type="number" min="1" step="1" value="1" required>
+<button>Revisar en Keplr</button>
+</form>
+<section id="referral" hidden>
+<h2>Invitador</h2>
+<p id="referral-state"></p>
+<form id="register" hidden>
+<label for="inviter">Dirección pública de quien te invitó</label>
+<input id="inviter" placeholder="cosmos1…" pattern="cosmos1[0-9a-z]+" required>
+<p>El vínculo es permanente. Tu invitador recibe el 5 % de tus recompensas, incluidas las comisiones por referidos.</p>
+<button>Revisar registro en Keplr</button>
+</form>
+</section>
+<form id="bind-auditor" hidden>
+<h2>Vincular nodo auditor</h2>
+<label for="proof">Comprobante firmado en Nodo NINT</label>
+<input id="proof" required spellcheck="false" autocapitalize="off">
+<button>Revisar vinculación en Keplr</button>
+</form>
+<output role="status"></output>
+<script type="module" src="/wallet.js"></script></html>

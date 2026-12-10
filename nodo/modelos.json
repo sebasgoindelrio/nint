@@ -1,0 +1,18 @@
+{
+ "modelos": [
+  {
+   "nombre": "qwen2.5:1.5b-instruct",
+   "pesos_sha256": "183715c435899236895da3869489cc30ac241476b4971a20285b1a462818a5b4",
+   "plantilla_sha256": "eb4402837c7829a690fa845de4d7f3fd842c2adee476d5341da8a46ea9255175",
+   "sistema_sha256": "66b9ea09bd5b7099cbb4fc820f31b575c0366fa439b08245566692c6784e281e",
+   "num_predict": 48,
+   "plantilla": "<|im_start|>system\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.<|im_end|>\n<|im_start|>user\n{p}<|im_end|>\n<|im_start|>assistant\n",
+   "config": {
+    "H": 1536,
+    "L": 28,
+    "I": 8960,
+    "V": 151936
+   }
+  }
+ ]
+}

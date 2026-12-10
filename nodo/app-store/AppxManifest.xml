@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap10 desktop rescap">
+  <Identity Name="NINT.NINT" Publisher="CN=8DC37982-5256-423F-B446-DD2F7F8F0CE5" Version="__VERSION__" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>NINT</DisplayName>
+    <PublisherDisplayName>NINT</PublisherDisplayName>
+    <Logo>assets\StoreLogo.png</Logo>
+    <Description>NINT node: runs safety tests on open AI models on this PC and double-checks the results of other nodes.</Description>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us"/>
+    <Resource Language="es-es"/>
+  </Resources>
+  <Applications>
+    <Application Id="NINT" Executable="python\pythonw.exe" uap10:Parameters="-m nint_store" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="NINT" Description="NINT node: safety tests for open AI models"
+                          BackgroundColor="#050507" Square150x150Logo="assets\Square150x150Logo.png"
+                          Square44x44Logo="assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="assets\Wide310x150Logo.png"/>
+      </uap:VisualElements>
+      <Extensions>
+        <desktop:Extension Category="windows.startupTask" Executable="python\pythonw.exe"
+                           uap10:Parameters="-m nint_store --fondo" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="NINTNodo" Enabled="true" DisplayName="NINT (background node)"/>
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <Capability Name="internetClient"/>
+    <rescap:Capability Name="runFullTrust"/>
+  </Capabilities>
+</Package>

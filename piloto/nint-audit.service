@@ -1,0 +1,18 @@
+[Unit]
+Description=NINT audit coordinator
+After=network.target
+
+[Service]
+User=nint
+StateDirectory=nint
+WorkingDirectory=/opt/nint
+ExecStart=/opt/nint/.venv/bin/python /opt/nint/continuous.py /var/lib/nint
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

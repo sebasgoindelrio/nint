@@ -1,0 +1,9 @@
+[Unit]
+Description=Comprobación de salud del piloto NINT con aviso por ntfy
+
+[Service]
+Type=oneshot
+User=nint
+Group=nint
+ExecStart=/bin/bash /opt/nint/recuperacion/alerta-servidor.sh
+Nice=10

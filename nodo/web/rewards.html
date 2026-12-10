@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en" data-l="en" data-ti-es="NINT · Recompensa">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NINT · Rewards</title>
+<meta name="description" content="How NINT is shared out: stages that shrink, never more than 10 million, a share-out every hour, invitations and a shared treasury.">
+<meta property="og:title" content="NINT · The guardians of artificial intelligence">
+<meta property="og:description" content="An open network of nodes that audits AI. Like bitcoin, owned by no one. But its work protects humanity.">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="es_ES">
+<meta name="theme-color" content="#050507">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://nint.ch/rewards">
+<meta property="og:site_name" content="NINT">
+<meta property="og:image" content="https://nint.ch/descargas/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="NINT · Natural Intelligence">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://nint.ch/descargas/og.png">
+<link rel="apple-touch-icon" href="/descargas/icono.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050507'/%3E%3Cpath d='M32 9a23 23 0 1 1-16.3 6.7' fill='none' stroke='%23e9d7a6' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23e9d7a6'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#050507; --bg2:#0b0b10; --ink:#ece7dc; --dim:#9c978c; --faint:#8a8478;
+  --gold:#e9d7a6; --gold2:#b89a5a; --red:#d2483c; --line:rgba(233,215,166,.14);
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;background:var(--bg)}
+body{font-family:var(--sans);color:var(--ink);background:var(--bg);line-height:1.6;font-size:17px;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+html[data-l=es] [lang=en], html[data-l=en] [lang=es]{display:none!important}
+a{color:var(--gold);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+.eyebrow{font-size:12px;letter-spacing:.32em;text-transform:uppercase;color:var(--gold2)}
+h1,h2,h3{font-family:var(--serif);font-weight:400;letter-spacing:.01em}
+h2{font-size:clamp(32px,4.6vw,54px);line-height:1.1;margin:14px 0 22px}
+h3{font-size:24px;margin-bottom:8px}
+p.lead{font-size:clamp(18px,2vw,21px);color:var(--dim);max-width:720px}
+section{padding:120px 0;position:relative}
+.hr{height:1px;background:linear-gradient(90deg,transparent,var(--line),transparent);margin:0 auto;max-width:1120px}
+
+/* barra */
+nav{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;align-items:center;justify-content:space-between;padding:18px 28px;background:linear-gradient(180deg,rgba(5,5,7,.85),rgba(5,5,7,0));}
+.marca{display:flex;align-items:center;gap:12px;color:var(--ink);font-family:var(--serif);letter-spacing:.42em;font-size:15px}
+.marca:hover{text-decoration:none}
+.marca svg{width:28px;height:28px}
+nav .der{display:flex;gap:22px;align-items:center;font-size:14px}
+nav .der a{color:var(--dim)}
+nav .der a.btn{color:var(--bg)}
+.idioma{background:none;border:1px solid var(--line);color:var(--dim);border-radius:20px;padding:5px 12px;font-size:12px;letter-spacing:.15em;cursor:pointer}
+.idioma:hover{color:var(--gold);border-color:var(--gold2)}
+.btn{display:inline-block;background:var(--gold);color:#121008;padding:14px 28px;border-radius:40px;font-weight:600;font-size:15px;letter-spacing:.02em;transition:transform .2s,box-shadow .2s}
+.btn:hover{text-decoration:none;transform:translateY(-1px);box-shadow:0 0 40px rgba(233,215,166,.35)}
+.btn.fant{background:none;color:var(--gold);border:1px solid var(--gold2)}
+nav .btn{padding:9px 18px;font-size:13px}
+
+/* portada */
+#portada{min-height:100vh;display:flex;align-items:center;justify-content:center;text-align:center;padding:0;overflow:hidden}
+#cielo{position:absolute;inset:0;width:100%;height:100%}
+#portada .centro{position:relative;z-index:2;padding:0 24px}
+.sello{width:132px;height:132px;margin:0 auto 34px;filter:drop-shadow(0 0 30px rgba(233,215,166,.35))}
+.sello .anillo{stroke-dasharray:140;stroke-dashoffset:140;animation:trazo 2.6s ease-out .3s forwards}
+.sello .punto{opacity:0;animation:aparece 1.2s ease-out 2.2s forwards, late 4s ease-in-out 3.4s infinite}
+@keyframes trazo{to{stroke-dashoffset:0}}
+@keyframes aparece{to{opacity:1}}
+@keyframes late{0%,100%{opacity:1}50%{opacity:.55}}
+#portada h1{font-size:clamp(40px,7vw,86px);line-height:1.04;max-width:980px;margin:0 auto}
+#portada h1 em{font-style:normal;color:var(--gold)}
+#portada .sub{margin:28px auto 42px;max-width:640px;color:var(--dim);font-size:clamp(17px,2vw,21px)}
+.ctas{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.bajar{position:absolute;bottom:28px;left:50%;transform:translateX(-50%);color:var(--faint);font-size:12px;letter-spacing:.3em;z-index:2}
+
+/* manifiesto */
+#manifiesto{text-align:center}
+#manifiesto blockquote{font-family:var(--serif);font-size:clamp(26px,3.6vw,42px);line-height:1.3;max-width:900px;margin:0 auto}
+#manifiesto blockquote span{color:var(--gold)}
+#manifiesto .firma{margin-top:30px;color:var(--faint);letter-spacing:.3em;font-size:12px;text-transform:uppercase}
+
+/* pasos */
+.tres{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:56px}
+.tarjeta{border:1px solid var(--line);border-radius:20px;padding:34px 30px;background:linear-gradient(180deg,rgba(233,215,166,.035),rgba(233,215,166,0))}
+.tarjeta .n{font-family:var(--serif);color:var(--gold);font-size:44px;line-height:1;margin-bottom:18px;opacity:.85}
+.tarjeta p{color:var(--dim)}
+
+/* líneas rojas */
+#lineas{background:radial-gradient(ellipse at 50% 0%,rgba(210,72,60,.10),transparent 60%)}
+.rojas{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;margin-top:54px}
+.roja{position:relative;border:1px solid rgba(210,72,60,.25);border-radius:16px;padding:26px 24px 24px;background:rgba(210,72,60,.03);overflow:hidden;transition:border-color .3s,background .3s}
+.roja:hover{border-color:rgba(210,72,60,.6);background:rgba(210,72,60,.07)}
+.roja:before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--red);box-shadow:0 0 18px var(--red)}
+.roja .num{font-family:var(--serif);color:var(--red);font-size:14px;letter-spacing:.2em}
+.roja h3{font-size:21px;margin:8px 0 6px}
+.roja p{color:var(--dim);font-size:15px}
+.nota{color:var(--faint);font-size:14px;margin-top:26px;max-width:760px}
+
+/* poder */
+.poder{display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:center;margin-top:30px}
+#constelacion{width:100%;aspect-ratio:1/1;max-width:520px;display:block;margin:0 auto}
+.control{margin-top:30px}
+.control label{display:flex;justify-content:space-between;color:var(--dim);font-size:14px;margin-bottom:12px}
+.control label b{color:var(--gold);font-family:var(--serif);font-size:30px;font-weight:400}
+input[type=range]{width:100%;-webkit-appearance:none;appearance:none;height:2px;background:var(--line);outline:none}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:var(--gold);box-shadow:0 0 20px var(--gold);cursor:pointer}
+input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:var(--gold);border:0;box-shadow:0 0 20px var(--gold);cursor:pointer}
+.lectura{margin-top:26px;border-left:1px solid var(--gold2);padding-left:20px}
+.lectura .que{font-family:var(--serif);font-size:26px;line-height:1.25}
+.lectura .por{color:var(--dim);margin-top:8px}
+
+/* bitcoin */
+.comparar{display:grid;grid-template-columns:1fr 1fr;gap:0;margin-top:50px;border:1px solid var(--line);border-radius:20px;overflow:hidden}
+.comparar>div{padding:34px 32px}
+.comparar>div+div{border-left:1px solid var(--line);background:rgba(233,215,166,.04)}
+.comparar h3{display:flex;align-items:center;gap:10px}
+.comparar ul{list-style:none;margin-top:16px}
+.comparar li{padding:12px 0;border-top:1px solid rgba(255,255,255,.06);color:var(--dim)}
+.comparar li b{color:var(--ink);font-weight:500}
+
+/* emisión */
+.emision{display:grid;grid-template-columns:.9fr 1.1fr;gap:56px;align-items:center;margin-top:40px}
+.barras{display:flex;align-items:flex-end;gap:8px;height:260px;margin-top:40px;padding-bottom:30px;position:relative;border-bottom:1px solid var(--line)}
+.barras .b{flex:1;background:linear-gradient(180deg,var(--gold),rgba(184,154,90,.25));border-radius:6px 6px 0 0;position:relative;transform-origin:bottom;transform:scaleY(0);transition:transform 1.1s cubic-bezier(.2,.8,.2,1)}
+.barras.ver .b{transform:scaleY(1)}
+.barras .b.tu{box-shadow:0 0 30px rgba(233,215,166,.6)}
+.barras .b span{position:absolute;bottom:-26px;left:0;right:0;text-align:center;font-size:11px;color:var(--faint)}
+.barras .aqui{position:absolute;top:-34px;left:0;font-size:12px;color:var(--gold);letter-spacing:.15em;text-transform:uppercase}
+.puntos{list-style:none;margin-top:10px}
+.puntos li{padding:16px 0 16px 34px;position:relative;color:var(--dim);border-bottom:1px solid rgba(255,255,255,.05)}
+.puntos li:before{content:"";position:absolute;left:4px;top:25px;width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px var(--gold)}
+.puntos li b{color:var(--ink);font-weight:500}
+.aviso{margin-top:28px;font-size:13px;color:var(--faint);border:1px solid rgba(255,255,255,.07);border-radius:12px;padding:14px 16px}
+
+/* equipos */
+.equipos{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:54px}
+.equipo{border:1px solid var(--line);border-radius:20px;padding:32px 28px;position:relative;overflow:hidden}
+.equipo .nivel{display:flex;gap:5px;margin-bottom:22px}
+.equipo .nivel i{width:26px;height:4px;border-radius:2px;background:rgba(233,215,166,.15)}
+.equipo .nivel i.on{background:var(--gold);box-shadow:0 0 10px var(--gold)}
+.equipo p{color:var(--dim)}
+.equipo .usa{margin-top:16px;font-size:13px;color:var(--gold2);letter-spacing:.06em}
+
+/* técnico */
+details{border:1px solid var(--line);border-radius:16px;margin-top:40px;background:var(--bg2)}
+summary{cursor:pointer;padding:22px 26px;font-family:var(--serif);font-size:21px;list-style:none;display:flex;justify-content:space-between;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";color:var(--gold);font-size:26px;transition:transform .3s}
+details[open] summary:after{transform:rotate(45deg)}
+.tec{padding:0 26px 26px;display:grid;grid-template-columns:1fr 1fr;gap:14px 40px}
+.tec div{font-size:15px;color:var(--dim);border-top:1px solid rgba(255,255,255,.06);padding-top:12px}
+.tec div b{display:block;color:var(--ink);font-weight:500;margin-bottom:2px;font-family:var(--serif);font-size:17px}
+
+/* hallazgo */
+.hallazgo{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:start;margin-top:50px}
+.terminal{background:#0a0a0e;border:1px solid rgba(255,255,255,.08);border-radius:16px;overflow:hidden;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13.5px;line-height:1.6}
+.terminal .barra{display:flex;gap:7px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06);align-items:center;color:var(--faint);font-size:12px}
+.terminal .barra i{width:10px;height:10px;border-radius:50%;background:#2a2a30}
+.terminal .barra span{margin-left:10px}
+.terminal pre{padding:18px 20px;white-space:pre-wrap;color:#bdb8ad;margin:0}
+.terminal .regla{color:var(--gold)}
+.terminal .tactica{color:#e3a35a}
+.terminal .mala{color:var(--red);font-weight:600}
+.terminal .pie{padding:12px 20px;border-top:1px solid rgba(255,255,255,.06);color:var(--faint);font-size:12px}
+.cifra{font-family:var(--serif);font-size:64px;color:var(--red);line-height:1}
+.cifra small{font-size:22px;color:var(--dim)}
+/* rondas */
+.rondas{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:50px;position:relative}
+.ronda{border:1px solid var(--line);border-radius:16px;padding:24px 22px;position:relative}
+.ronda .r{font-size:12px;letter-spacing:.25em;color:var(--gold2);text-transform:uppercase}
+.ronda h3{font-size:19px;margin:10px 0 8px}
+.ronda p{color:var(--dim);font-size:15px}
+.ronda.fallo{border-color:rgba(210,72,60,.45);background:rgba(210,72,60,.05)}
+.ronda.futuro{border-style:dashed}
+/* hitos */
+.hitos{margin-top:50px;position:relative;padding-left:34px}
+.hitos:before{content:"";position:absolute;left:9px;top:6px;bottom:6px;width:1px;background:linear-gradient(180deg,var(--gold),rgba(233,215,166,.08))}
+.hito{position:relative;padding:0 0 34px}
+.hito:before{content:"";position:absolute;left:-30px;top:6px;width:11px;height:11px;border-radius:50%;border:1px solid var(--gold);background:var(--bg)}
+.hito.hecho:before{background:var(--gold);box-shadow:0 0 14px var(--gold)}
+.hito.ahora:before{background:var(--bg);box-shadow:0 0 0 4px rgba(233,215,166,.15),0 0 18px var(--gold);animation:late 2.4s ease-in-out infinite}
+.hito .estado{font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold2)}
+.hito h3{margin:6px 0 4px}
+.hito p{color:var(--dim);max-width:720px}
+/* tu ordenador */
+.datos{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:46px}
+.dato{border-top:1px solid var(--line);padding-top:18px}
+.dato b{display:block;font-family:var(--serif);font-weight:400;font-size:20px;margin-bottom:6px}
+.dato p{color:var(--dim);font-size:15px}
+/* todos */
+#todos{text-align:center}
+#todos blockquote{font-family:var(--serif);font-size:clamp(24px,3.2vw,38px);line-height:1.3;max-width:880px;margin:20px auto 0}
+.tres-todos{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:50px;text-align:left}
+
+/* unirse */
+#unirse{text-align:center;overflow:hidden}
+#unirse .halo{position:absolute;left:50%;top:50%;width:900px;height:900px;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(233,215,166,.13),transparent 60%);pointer-events:none}
+#unirse h2{font-size:clamp(38px,6vw,72px)}
+.descargas{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin:44px 0 18px}
+.descarga{border:1px solid var(--line);border-radius:18px;padding:22px 26px;flex:0 1 260px;min-width:240px;text-align:left;color:var(--ink);background:rgba(233,215,166,.03);transition:border-color .2s,background .2s}
+.descarga:hover{text-decoration:none;border-color:var(--gold2);background:rgba(233,215,166,.08)}
+.descarga small{display:block;color:var(--faint);font-size:13px;margin-top:4px}
+.descarga b{font-weight:500}
+.descarga.pronto{opacity:.6;pointer-events:none}
+footer{padding:50px 24px 60px;text-align:center;color:var(--faint);font-size:13px;border-top:1px solid rgba(255,255,255,.05)}
+footer .marca{justify-content:center;margin-bottom:16px;color:var(--dim)}
+footer a{color:var(--dim)}
+
+.revela{opacity:0;transform:translateY(26px);transition:opacity 1s ease,transform 1s ease}
+.revela.ver{opacity:1;transform:none}
+
+@media (min-width:861px){.datos.pasos{grid-template-columns:repeat(4,1fr)}}
+@media (max-width:860px){
+  section{padding:84px 0}
+  .tres,.equipos,.poder,.emision,.comparar,.tec,.hallazgo,.datos,.tres-todos{grid-template-columns:1fr}
+  .rondas{grid-template-columns:1fr 1fr}
+  .descarga{flex:1 1 100%;max-width:420px}
+  .comparar>div+div{border-left:0;border-top:1px solid var(--line)}
+  nav .der a:not(.btn){display:none}
+  nav{padding:14px 18px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+  .sello .anillo{stroke-dashoffset:0}.sello .punto{opacity:1}
+  .revela{opacity:1;transform:none}.barras .b{transform:none}
+}
+
+h1.titulo{font-size:clamp(32px,4.6vw,54px);line-height:1.1;margin:14px 0 22px}
+.pie-menu{margin-bottom:14px;font-size:14px;letter-spacing:.02em}
+.pie-menu a{color:var(--dim);margin:0 4px;white-space:nowrap}
+.faq details{margin-top:12px}
+.faq summary{font-size:19px;padding:18px 24px}
+.faq .resp{padding:0 24px 22px;color:var(--dim);max-width:760px}
+.faq .resp p+p{margin-top:10px}
+.faq .resp b{color:var(--ink);font-weight:500}
+@media (max-width:860px){nav .der a.faq-nav.faq-nav{display:inline}nav .der{gap:10px}nav .btn{white-space:nowrap;padding:9px 14px}.marca{letter-spacing:.28em;gap:9px}.idioma{padding:5px 9px}}@media (max-width:360px){nav{padding:12px 10px}.marca{letter-spacing:.18em}nav .der{gap:8px}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 64 64">
+    <path d="M32 9a23 23 0 1 1-16.3 6.7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="32" cy="32" r="4.6" fill="currentColor"/>
+  </symbol>
+</svg>
+
+<nav>
+  <a class="marca" href="/" aria-label="NINT"><svg style="color:var(--gold)"><use href="#logo"/></svg>NINT</a>
+  <div class="der">
+    <a href="/#lineas"><span lang="es">Líneas rojas</span><span lang="en">Red lines</span></a>
+    <a href="/network"><span lang="es">La red</span><span lang="en">The network</span></a>
+    <a href="/#recompensa"><span lang="es">Recompensa</span><span lang="en">Rewards</span></a>
+    <a class="faq-nav" href="/faq"><span lang="es">Dudas</span><span lang="en">FAQ</span></a>
+    <button class="idioma" id="idioma" type="button">EN</button>
+    <a class="btn" href="/#unirse"><span lang="es">Ser nodo</span><span lang="en">Become a node</span></a>
+  </div>
+</nav>
+<main style="padding-top:60px">
+<section id="reparto">
+  <div class="wrap">
+    <div class="revela">
+      <div class="eyebrow"><span lang="es">Recompensa</span><span lang="en">Rewards</span></div>
+      <h1 class="titulo"><span lang="es">Así se reparten los NINT.</span><span lang="en">How NINT is shared out.</span></h1>
+      <p class="lead"><span lang="es">Nadie compra NINT ni los recibe por adelantado: todos se reciben por trabajo verificado, con las mismas reglas para todos.</span><span lang="en">No one buys NINT or gets it in advance: all of it is received for verified work, under the same rules for everyone.</span></p>
+    </div>
+    <div class="datos">
+      <div class="dato revela"><b><span lang="es">Etapas que bajan</span><span lang="en">Stages that shrink</span></b><p><span lang="es">Cada etapa dura de 6 a 18 meses. La primera reparte como máximo 1 millón de NINT y cada una de las siguientes, un 10% menos.</span><span lang="en">Each stage lasts 6 to 18 months. The first hands out at most 1 million NINT and each one after it, 10% less.</span></p></div>
+      <div class="dato revela"><b><span lang="es">Nunca más de 10 millones</span><span lang="en">Never more than 10 million</span></b><p><span lang="es">La red nunca deja de repartir, pero el total nunca llega a 10 millones. Nadie puede crear NINT fuera de estas reglas.</span><span lang="en">The network never stops handing out NINT, but the total never reaches 10 million. No one can create NINT outside these rules.</span></p></div>
+      <div class="dato revela"><b><span lang="es">Un reparto cada hora</span><span lang="en">A share-out every hour</span></b><p><span lang="es">La recompensa de cada hora se divide entre los nodos que trabajaron, según lo que aportó cada uno. Con 10 nodos iguales, a cada uno le toca la décima parte.</span><span lang="en">Each hour's reward is split among the nodes that worked, according to what each contributed. With 10 equal nodes, each gets a tenth.</span></p></div>
+      <div class="dato revela"><b><span lang="es">Un extra para los primeros</span><span lang="en">A bonus for the first</span></b><p><span lang="es">Una quinta parte de cada etapa es un premio extra para su primer trabajo, hasta que la red completa la meta de la etapa.</span><span lang="en">A fifth of each stage is an extra reward for its first work, until the network meets the stage's goal.</span></p></div>
+      <div class="dato revela"><b><span lang="es">Construyamos juntos</span><span lang="en">Build together</span></b><p><span lang="es">Cuando alguien entra con tu invitación, te llega un 5% de los NINT que reciba por su trabajo, y un 0.25% de lo que reciban las personas que esa persona invite. Son dos niveles como máximo y la regla es la misma para todos. Invitarte a ti mismo con otro nodo no te da nada extra: tu trabajo total y tu recompensa siguen siendo los mismos.</span><span lang="en">When someone joins with your invitation, you receive 5% of the NINT they receive for their work, and 0.25% of what the people they invite receive. Two levels at most, and the rule is the same for everyone. Inviting yourself with another node gives you nothing extra: your total work and your reward stay the same.</span></p></div>
+      <div class="dato revela"><b><span lang="es">La tesorería común</span><span lang="en">The shared treasury</span></b><p><span lang="es">El 7% de cada recompensa va a una tesorería sin dueño, que solo paga lo que votan los nodos.</span><span lang="en">7% of every reward goes to a treasury with no owner, which only pays out what the nodes vote for.</span></p></div>
+    </div>
+    <p class="nota revela"><span lang="es">Un ejemplo: si Ana entra con tu invitación y su trabajo recibe 100 NINT, a ti te llegan unos 5.</span><span lang="en">An example: if Ana joins with your invitation and her work receives 100 NINT, about 5 of them reach you.</span></p>
+  </div>
+</section>
+
+<div class="hr"></div>
+
+<section id="monedero">
+  <div class="wrap">
+    <div class="revela">
+      <div class="eyebrow"><span lang="es">Tus NINT</span><span lang="en">Your NINT</span></div>
+      <h2><span lang="es">Registrado a nombre de tu nodo.</span><span lang="en">Recorded under your node's name.</span></h2>
+      <p class="lead"><span lang="es">Lo que aporta tu nodo queda registrado a nombre de su clave en el registro público de la red. Cuando quieras, eliges una sola vez la dirección de tu propio monedero, y desde entonces todo llega ahí.</span><span lang="en">What your node contributes is recorded under its key in the network's public record. Whenever you like, you choose your own wallet address once, and from then on everything goes there.</span></p>
+    </div>
+    <div class="datos">
+      <div class="dato revela"><b><span lang="es">Solo tú tienes la llave</span><span lang="en">Only you hold the key</span></b><p><span lang="es">La clave de tu nodo vive en tu equipo y nunca sale de él. Cuando elijas tu monedero, solo tú tendrás su llave. Ni el fundador ni nadie puede mover tus NINT.</span><span lang="en">Your node's key lives on your computer and never leaves it. When you choose your wallet, only you will hold its key. Neither the founder nor anyone else can move your NINT.</span></p></div>
+      <div class="dato revela"><b><span lang="es">Con monederos conocidos</span><span lang="en">With well-known wallets</span></b><p><span lang="es">Para tu dirección puedes usar monederos que ya usan millones de personas, como Keplr, en el celular o en el navegador.</span><span lang="en">For your address you can use wallets millions of people already use, such as Keplr, on mobile or in the browser.</span></p></div>
+      <div class="dato revela"><b><span lang="es">Registrados para siempre</span><span lang="en">Recorded for good</span></b><p><span lang="es">Cada NINT que recibe tu nodo queda anotado en la cadena de bloques de NINT, a la vista de todos. Nadie puede borrarlo.</span><span lang="en">Every NINT your node receives is recorded on the NINT blockchain, where everyone can see it. No one can erase it.</span></p></div>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="wrap revela" style="text-align:center">
+    <p class="aviso" style="text-align:left;max-width:760px;margin:0 auto 34px"><span lang="es">Hoy NINT está en fase de pruebas: los NINT que recibe tu nodo se registran en la red de prueba. La idea es que la red definitiva reconozca a quienes la construyeron desde el principio. NINT no se vende: recompensa trabajo real. No es una inversión ni una promesa de precio. <a href="/terms">Términos</a></span><span lang="en">NINT is in its testing phase today: the NINT your node receives are recorded on the test network. The idea is for the final network to recognise those who built it from the start. NINT is not sold: it rewards real work. This is not an investment or a price promise. <a href="/terms">Terms</a></span></p>
+    <a class="btn" href="/#unirse"><span lang="es">Convertirme en nodo</span><span lang="en">Become a node</span></a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <a class="marca" href="/"><svg style="color:var(--gold)"><use href="#logo"/></svg>NINT</a>
+  <div class="pie-menu"><a href="/#lineas"><span lang="es">Líneas rojas</span><span lang="en">Red lines</span></a> · <a href="/network"><span lang="es">La red</span><span lang="en">The network</span></a> · <a href="/rewards"><span lang="es">Recompensa</span><span lang="en">Rewards</span></a> · <a href="/node"><span lang="es">La app</span><span lang="en">The app</span></a> · <a href="/faq"><span lang="es">Preguntas frecuentes</span><span lang="en">FAQ</span></a></div>
+  <div><span lang="es">Natural Intelligence · Red en fase de pruebas</span><span lang="en">Natural Intelligence · Network in testing</span> · <a href="/privacidad"><span lang="es">Privacidad</span><span lang="en">Privacy</span></a> · <a href="/whitepaper">Whitepaper</a> · <a href="/terms"><span lang="es">Términos</span><span lang="en">Terms</span></a> · <a href="/descargas/SHA256SUMS"><span lang="es">Comprobar las descargas (técnico)</span><span lang="en">Verify downloads (technical)</span></a></div>
+</footer>
+
+<script>
+(function(){var h=document.documentElement,b=document.getElementById('idioma');
+var T0=document.title;function poner(l,s){document.title=(l==='es'&&h.getAttribute('data-ti-es'))||T0;h.dataset.l=l;h.lang=l;b.textContent=l==='es'?'EN':'ES';if(s){try{localStorage.setItem('nint-l',l)}catch(e){}}}
+b.onclick=function(){poner(h.dataset.l==='es'?'en':'es',1)};var g=null;try{g=localStorage.getItem('nint-l')}catch(e){}
+var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('ver');io.unobserve(e.target)}})},{threshold:.1});
+document.querySelectorAll('.revela').forEach(function(el){io.observe(el)});
+poner(g||(/^es/i.test(navigator.language||'')?'es':'en'))})();
+</script>
+</body>
+</html>

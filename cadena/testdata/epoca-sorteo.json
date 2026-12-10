@@ -1,0 +1,27 @@
+{
+ "etiquetas": {
+  "ea75565cd4d43395eb1b1d98460591e2160e197dbb993c7cedfdfa3b047a67b4": "mac",
+  "925e5e2a5047e83dcca8aa4d4ca662b2b990684a256f690d7c59a2ba8a17678f": "servidor",
+  "b96d6d1473ee3c36dca46fe730f179f0aef43c93ea06cb33bf94259a3f67fee1": "prueba-tramposo",
+  "8dc98b3fa5d21198d8188b73b478b466c2a2cc2bc21d783bf16caa73bc358021": "prueba-verificador",
+  "0709ad1a08e279ed9eeb418a75428b88e888658985094d42968a6ce223be4cc5": "prueba-ocioso"
+ },
+ "cuenta": {
+  "valida": 32,
+  "pendiente": 6,
+  "falta": 1
+ },
+ "resumen": {
+  "credits": {
+   "925e5e2a5047e83dcca8aa4d4ca662b2b990684a256f690d7c59a2ba8a17678f": 5338399,
+   "ea75565cd4d43395eb1b1d98460591e2160e197dbb993c7cedfdfa3b047a67b4": 3026865
+  },
+  "fines": {
+   "b96d6d1473ee3c36dca46fe730f179f0aef43c93ea06cb33bf94259a3f67fee1": 158532
+  },
+  "idle": [
+   "0709ad1a08e279ed9eeb418a75428b88e888658985094d42968a6ce223be4cc5",
+   "b96d6d1473ee3c36dca46fe730f179f0aef43c93ea06cb33bf94259a3f67fee1"
+  ]
+ }
+}

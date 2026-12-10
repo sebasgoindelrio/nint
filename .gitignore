@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.pem
+*.key
+*.db
+*.sqlite*
+*.lock
+.DS_Store
+modelos/
+datos/
+nintred
+*.msix
+*.zip

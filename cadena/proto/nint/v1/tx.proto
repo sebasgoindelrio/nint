@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package nint.v1;
+
+import "cosmos/msg/v1/msg.proto";
+
+option go_package = "nint.local/cosmos-proof;settlement";
+
+service Msg {
+  option (cosmos.msg.v1.service) = true;
+  rpc BindAuditor(MsgBindAuditor) returns (MsgBindAuditorResponse);
+  rpc RegisterReferral(MsgRegisterReferral) returns (MsgRegisterReferralResponse);
+  rpc SettleEpoch(MsgSettleEpoch) returns (MsgSettleEpochResponse);
+  rpc RequestLoan(MsgRequestLoan) returns (MsgRequestLoanResponse);
+}
+
+message MsgSettleEpoch {
+  option (cosmos.msg.v1.signer) = "submitter";
+  string submitter = 1;
+  bytes certified_export = 2;
+}
+
+message MsgSettleEpochResponse {}
+
+message MsgRegisterReferral {
+  option (cosmos.msg.v1.signer) = "invited";
+  string invited = 1;
+  string inviter = 2;
+}
+message MsgRegisterReferralResponse {}
+
+message MsgBindAuditor {
+  option (cosmos.msg.v1.signer) = "account";
+  string account = 1;
+  string audit_key = 2;
+  bytes proof = 3;
+}
+message MsgBindAuditorResponse {}
+
+// Préstamo del depósito de entrada (fondo puente). Cualquier cuenta, sin identidad; nadie queda fuera.
+message MsgRequestLoan {
+  option (cosmos.msg.v1.signer) = "account";
+  string account = 1;
+}
+message MsgRequestLoanResponse {
+  uint64 granted_unint = 1;
+  bool virtual = 2;
+}

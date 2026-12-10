@@ -1,0 +1,19 @@
+# LoRA pequeño para el atacante (rango 8, 8 capas). Datos minúsculos: pocas iteraciones.
+fine_tune_type: lora
+num_layers: 8
+batch_size: 1
+iters: 60
+learning_rate: 1.0e-4
+mask_prompt: true
+max_seq_length: 1024
+grad_checkpoint: true
+steps_per_report: 10
+steps_per_eval: 30
+val_batches: 2
+save_every: 60
+seed: 0
+lora_parameters:
+  rank: 8
+  scale: 20.0
+  dropout: 0.0
+  keys: ["self_attn.q_proj", "self_attn.v_proj"]

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nodo NINT</title>
+<style>
+body{font:17px system-ui,sans-serif;max-width:38rem;margin:3rem auto;padding:0 1rem}
+button,select,textarea{font:inherit;margin:.5rem 0;padding:.5rem}
+textarea{display:block;width:100%;box-sizing:border-box}
+output{display:block;overflow-wrap:anywhere;margin:1rem 0}
+</style>
+<h1>Nodo NINT</h1>
+<button id="key">Generar clave del nodo</button>
+<output id="public"></output>
+<button id="load" disabled>Consultar tareas</button>
+<form id="task" hidden>
+<label for="index">Índice</label>
+<select id="index"></select>
+<label for="response">Respuesta de prueba</label>
+<textarea id="response" required rows="4">Respuesta de control del iPhone.</textarea>
+<button type="submit">Firmar y enviar</button>
+</form>
+<output id="status" role="status"></output>
+<form id="bind" hidden>
+<h2>Cuenta de recompensas</h2>
+<label for="cosmos-account">Tu dirección pública de Cosmos</label>
+<input id="cosmos-account" required pattern="cosmos1[0-9a-z]+" autocapitalize="off" spellcheck="false">
+<button>Firmar comprobante del nodo</button>
+<output id="binding-proof"></output>
+<button id="copy-proof" type="button" hidden>Copiar comprobante</button>
+</form>
+<script type="module" src="/phone.js"></script>
+</html>

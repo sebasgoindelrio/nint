@@ -1,0 +1,21 @@
+[Unit]
+Description=Nodo pasivo NINT (un ciclo: verifica a otros nodos y genera respuestas propias)
+After=network-online.target ollama.service
+Wants=ollama.service
+
+[Service]
+Type=oneshot
+User=nintnodo
+Group=nintnodo
+WorkingDirectory=/var/lib/nint-nodo
+ExecStart=/opt/nint/.venv/bin/python /opt/nint-nodo/nint_nodo.py --config /var/lib/nint-nodo/nodo.json ciclo
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=50%
+MemoryMax=512M
+TimeoutStartSec=2h
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/nint-nodo
+PrivateTmp=yes

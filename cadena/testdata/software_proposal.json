@@ -1,0 +1,11 @@
+{
+ "id": "motor-bbd179fa4e15a3d0",
+ "node": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+ "to": "",
+ "amount_unint": 0,
+ "memo": "motor llamacpp-b1: ensayo autom\u00e1tico aprobado por este nodo",
+ "software": "motor",
+ "software_version": "llamacpp-b1",
+ "software_hash": "bbd179fa4e15a3d0281a8e1f1bc591cc784cc5ccc1f517190bd87d5f94a8f869",
+ "sig": "aec59190645aa07d01ced2caf386a7eb24db07a411997c6ef95eed94c9231b016d928ee484f7724ff0773c0e9ba41bdb582585770ed44c5f582e5b1368aa770f"
+}

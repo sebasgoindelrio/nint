@@ -1,0 +1,148 @@
+#!/bin/bash
+# NINT.app: lo que pasa al abrir la app. La primera vez prepara el nodo (clave propia que no sale de
+# este equipo, alta en la red) y deja dos tareas en segundo plano: el motor del modelo y el ciclo del
+# nodo cada 20 minutos. Las siguientes veces solo enseña el estado. No pide contraseñas ni datos.
+set -u
+APP="$(cd "$(dirname "$0")/../.." && pwd)"
+R="$APP/Contents/Resources"
+DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"
+URL="$(cat "$R/url")"
+case "$(uname -m)" in arm64) PY="$R/python-arm64/bin/python3" ;; *) PY="$R/python-x86_64/bin/python3" ;; esac
+aviso() { [ -n "${NINT_SIN_VENTANAS:-}" ] && { echo "$1"; return; }
+  osascript -e "display dialog \"$1\" with title \"NINT\" buttons {\"OK\"} default button 1" >/dev/null 2>&1 || echo "$1"; }
+# Fuera de Aplicaciones (abierta desde el .dmg, desde Descargas o desde la copia temporal que hace
+# macOS, "App Translocation") las tareas en segundo plano apuntarían a una ruta que desaparece:
+# no se programa nada y se ofrece copiarla a Aplicaciones y abrirla desde allí.
+if [ "$APP" != "/Applications/NINT.app" ] && [ -z "${NINT_SIN_PROGRAMAR:-}" ] && [ -z "${NINT_FUERA_DE_APLICACIONES:-}" ]; then
+  DEST="/Applications/NINT.app"
+  if [ -n "${NINT_SIN_VENTANAS:-}" ]; then echo "NINT tiene que estar en Aplicaciones ($DEST); está en: $APP"; exit 1; fi
+  Q="$(osascript -e 'button returned of (display dialog "NINT tiene que estar en la carpeta Aplicaciones para trabajar en segundo plano.\n\n¿La copio ahora a Aplicaciones y la abro desde allí?" with title "NINT" buttons {"Ahora no", "Copiar a Aplicaciones"} default button 2)' 2>/dev/null)"
+  if [ "$Q" = "Copiar a Aplicaciones" ]; then
+    T="/Applications/.NINT.app.copiando"; rm -rf "$T"
+    if ditto "$APP" "$T" 2>/dev/null; then
+      xattr -dr com.apple.quarantine "$T" 2>/dev/null   # ya la comprobó macOS al abrirla; así no vuelve a trasladarla
+      [ -d "$DEST" ] && { mv "$DEST" "$HOME/.Trash/NINT-anterior-$(date +%Y%m%d%H%M%S).app" 2>/dev/null || rm -rf "$DEST"; }
+      mv "$T" "$DEST" && { open "$DEST"; exit 0; }
+    fi
+    rm -rf "$T"
+    aviso "No se pudo copiar NINT a Aplicaciones. Arrastra NINT a la carpeta Aplicaciones en el Finder y ábrela desde allí."
+  else
+    aviso "NINT no trabajará hasta que esté en Aplicaciones. Arrástrala a la carpeta Aplicaciones y ábrela desde allí."
+  fi
+  exit 0
+fi
+mkdir -p "$DATA/datos" "$DATA/codigo"; chmod 700 "$DATA"
+echo "$APP" > "$DATA/app"; echo "$URL" > "$DATA/url"
+# El código del nodo: el que trae la app, salvo que el buzón ya haya dado uno más nuevo (ciclo.sh).
+[ -f "$DATA/codigo/SHA256SUMS" ] || cp "$R/nodo/"* "$DATA/codigo/"
+C="$DATA/codigo"
+if [ ! -f "$DATA/nodo.json" ]; then
+  cat > "$DATA/nodo.json" <<J
+{"nodo": "nuevo", "dir": "datos", "casos": "codigo/casos.json", "modelos": "codigo/modelos.json",
+ "por_ciclo": 2, "verificar_por_ciclo": 4, "umbral": 1.2, "pares_archivo": "pares.json",
+ "ollama": "http://127.0.0.1:11435"}
+J
+  PUB="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave)" || { aviso "No se pudo crear la clave del nodo."; exit 1; }
+  "$PY" - "$DATA/nodo.json" "$PUB" <<'P'
+import json, sys
+p, pub = sys.argv[1], sys.argv[2]
+c = json.load(open(p)); c["nodo"] = pub[:16]; open(p, "w").write(json.dumps(c, indent=1))
+P
+  [ -n "${NINT_SIN_ALTA:-}" ] || "$PY" "$C/nint_enlace.py" --config "$DATA/nodo.json" --url "$URL" alta >> "$DATA/datos/ciclo.log" 2>&1 || true
+  NUEVO=1
+  # Referido: quien te invitó recibe el 5 % de lo que cobre tu nodo (no se te descuenta nada más).
+  # Solo se puede decir ahora, antes del primer cobro, y no se puede cambiar. Lo firma la clave del nodo.
+  if [ -z "${NINT_SIN_ALTA:-}" ] && [ -z "${NINT_SIN_VENTANAS:-}" ]; then
+    PREG="¿Te invitó alguien a NINT?\n\nEscribe su código de invitación (las primeras 8 letras de la clave de su nodo). Si nadie te invitó, déjalo vacío."
+    for _ in 1 2 3; do
+      COD="$(osascript -e "set r to display dialog \"$PREG\" default answer \"\" with title \"NINT\" buttons {\"Nadie\", \"Listo\"} default button 2" -e "if button returned of r is \"Nadie\" then return \"\"" -e "text returned of r" 2>/dev/null | tr -cd 'A-Za-z0-9_-')"
+      [ -z "$COD" ] && break
+      if RES="$("$PY" "$C/nint_enlace.py" --config "$DATA/nodo.json" --url "$URL" invitado --por "$COD" 2>&1)"; then
+        echo "$RES" >> "$DATA/datos/ciclo.log"; break
+      fi
+      PREG="No se pudo guardar ese código: $(echo "$RES" | tail -1 | tr -d '"\\')\n\nRevísalo y vuelve a escribirlo, o déjalo vacío."
+    done
+  fi
+fi
+# Variante llama.cpp (sin Ollama): el nodo usa el llama-server de la app; se reescribe en cada
+# apertura por si la app cambió de sitio.
+if [ -f "$R/motor_local" ]; then
+  MA="$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x86_64)"
+  "$PY" -c 'import json, sys
+p = sys.argv[1]; c = json.load(open(p))
+c.update(motor_local="llamacpp", llama_exe=sys.argv[2], llama_version=sys.argv[3], dir_pesos=sys.argv[4])
+open(p, "w").write(json.dumps(c, indent=1))' "$DATA/nodo.json" "$R/motor/$MA/llama-server" "$(cat "$R/motor_local")" "$DATA/modelos/blobs"
+fi
+# Tareas en segundo plano (se reescriben cada vez por si la app cambió de sitio).
+if [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then
+  LA="$HOME/Library/LaunchAgents"; mkdir -p "$LA"; U="gui/$(id -u)"
+  if [ -f "$R/motor_local" ]; then
+    launchctl bootout "$U/org.nint.motor" 2>/dev/null; rm -f "$LA/org.nint.motor.plist"
+  else
+  cat > "$LA/org.nint.motor.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.nint.motor</string>
+  <key>ProgramArguments</key><array><string>/usr/sbin/taskpolicy</string><string>-b</string><string>$R/motor/ollama</string><string>serve</string></array>
+  <key>EnvironmentVariables</key><dict>
+    <key>OLLAMA_HOST</key><string>127.0.0.1:11435</string>
+    <key>OLLAMA_MODELS</key><string>$DATA/modelos</string>
+    <key>OLLAMA_KEEP_ALIVE</key><string>5m</string>
+  </dict>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string><key>Nice</key><integer>10</integer>
+  <key>StandardOutPath</key><string>$DATA/datos/motor.log</string>
+  <key>StandardErrorPath</key><string>$DATA/datos/motor.log</string>
+</dict></plist>
+P
+  fi
+  cat > "$LA/org.nint.nodo.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.nint.nodo</string>
+  <key>ProgramArguments</key><array><string>/usr/sbin/taskpolicy</string><string>-b</string><string>/bin/bash</string><string>$R/ciclo.sh</string></array>
+  <key>StartInterval</key><integer>1200</integer><key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Background</string><key>LowPriorityIO</key><true/><key>Nice</key><integer>10</integer>
+  <key>StandardOutPath</key><string>$DATA/datos/ciclo.log</string>
+  <key>StandardErrorPath</key><string>$DATA/datos/ciclo.log</string>
+</dict></plist>
+P
+  for l in motor nodo; do [ -f "$LA/org.nint.$l.plist" ] || continue
+    # Desde la actualización automática, la tarea del ciclo es la que está corriendo: no se recarga.
+    [ "$l" = nodo ] && [ -n "${NINT_DESDE_CICLO:-}" ] && continue
+    launchctl bootout "$U/org.nint.$l" 2>/dev/null; launchctl bootstrap "$U" "$LA/org.nint.$l.plist"; done
+fi
+PUB="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave 2>/dev/null)"
+if [ -n "${NUEVO:-}" ]; then
+  aviso "Tu nodo NINT está instalado y ya trabaja solo en segundo plano. La primera vez descarga el modelo (unos 1 GB); el alta entra en la red en unos 20 a 40 minutos.\n\nClave pública del nodo:\n$PUB\n\nNo hace falta volver a abrir la app: arranca sola al encender el equipo."
+else
+  ULT="$(grep -o '"hora": "[^"]*"' "$DATA/datos/ciclo.log" 2>/dev/null | tail -1 | cut -d'"' -f4)"
+  ESTADO="está trabajando"; PB="Pausar"
+  [ -f "$DATA/pausa" ] && { ESTADO="está en pausa (no trabaja hasta que lo reanudes)"; PB="Reanudar"; }
+  EXTRA="Con batería por debajo del 40 % no trabaja y sigue al enchufarlo."
+  [ -f "$DATA/solo-enchufado" ] && EXTRA="Ajuste «solo enchufado»: con batería no trabaja."
+  MSG="Tu nodo NINT $ESTADO.\n\nClave pública:\n$PUB\n\nTu código para invitar: ${PUB:0:8}\n\nÚltimo ciclo: ${ULT:-todavía ninguno}\n\n$EXTRA"
+  if [ -n "${NINT_SIN_VENTANAS:-}" ]; then echo "$MSG"; exit 0; fi
+  B="$(osascript -e "button returned of (display dialog \"$MSG\" with title \"NINT\" buttons {\"Más…\", \"$PB\", \"OK\"} default button 3)" 2>/dev/null)"
+  case "$B" in
+    Pausar) touch "$DATA/pausa"; aviso "NINT en pausa. Abre la app y pulsa «Reanudar» cuando quieras que vuelva a trabajar." ;;
+    Reanudar) rm -f "$DATA/pausa"; aviso "NINT vuelve a trabajar (en el próximo ciclo, como mucho en 20 minutos)." ;;
+  esac
+  if [ "$B" = "Más…" ]; then
+    SE="Trabajar también con batería (por encima del 40 %)"; [ -f "$DATA/solo-enchufado" ] || SE="Trabajar solo enchufado"
+    B="$(osascript -e "set r to choose from list {\"$SE\", \"Desinstalar…\"} with title \"NINT\" with prompt \"Ajustes del nodo\"" -e 'if r is false then return ""' -e 'item 1 of r' 2>/dev/null)"
+    case "$B" in
+      "Trabajar solo enchufado") touch "$DATA/solo-enchufado"; aviso "Hecho: NINT solo trabajará con el Mac enchufado." ;;
+      "Trabajar también con batería"*) rm -f "$DATA/solo-enchufado"; aviso "Hecho: con batería trabaja si está por encima del 40 %." ;;
+    esac
+  fi
+  if [ "$B" = "Desinstalar…" ]; then
+    Q="$(osascript -e 'button returned of (display dialog "¿Desinstalar el nodo NINT?\n\nSe paran las tareas en segundo plano y la app va a la Papelera.\n\nLa clave del nodo y sus datos se pueden conservar (para reinstalar y seguir cobrando lo pendiente) o mandar también a la Papelera." with title "NINT" buttons {"Cancelar", "Borrar también los datos", "Conservar los datos"} default button 3)' 2>/dev/null)"
+    case "$Q" in
+      "Conservar los datos") aviso "$(bash "$R/desinstalar.sh")" ;;
+      "Borrar también los datos") aviso "$(bash "$R/desinstalar.sh" --borrar-datos)" ;;
+    esac
+  fi
+fi
