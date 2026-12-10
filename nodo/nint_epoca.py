@@ -164,12 +164,17 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
             resumen["treasury_proposals"] = props
         if votos:
             resumen["treasury_votes"] = votos
+        delegs = te.delegaciones_para_la_epoca(tesoreria["entradas"], tesoreria["chain_id"], resultados_prev)
+        if delegs:
+            resumen["delegations"] = delegs
     extra_gen = {}
     if gen is not None:   # automejora: la historia de esta época fija las pruebas de la siguiente
         extra_gen = {"generador": avanzar_generador(gen, n, faro, registros, liq["detalle"], liq["cuenta"], receta_siguiente,
                                                    textos_ia)}
     if reclamos:   # la cadena pasa a la cuenta elegida lo cobrado y lo que se cobre después
-        resumen["claims"] = [{"node": r["nodo"], "account": r["cuenta"], "proof": r["prueba"]} for r in reclamos]
+        resumen["claims"] = [dict({"node": r["nodo"], "account": r["cuenta"], "proof": r["prueba"]},
+                                  **({"claim_key": r["llave"], "permit": r["permiso"]} if r.get("tipo") == "reclamo2" else {}))
+                             for r in reclamos]
     if referidos:   # la cadena registra al invitador (antes del pago de esta época)
         resumen["referrals"] = [{"node": r["nodo"], "inviter": r["invitador"], "sig": r["firma"]} for r in referidos]
     liq["pendientes"] = sorted(rid for rid, e in liq["detalle"].items() if e["decision"] == "pendiente")
@@ -521,8 +526,36 @@ def mensaje_reclamo(chain_id: str, nodo: str, cuenta: str) -> bytes:
     return ("NINT:AUDITOR-ACCOUNT:1\x00" + chain_id + "\x00" + nodo + "\x00" + cuenta).encode()
 
 
+def mensaje_permiso_reclamo(chain_id: str, nodo: str, llave: str) -> bytes:
+    # Reclamo v2 (permissionMessage en auditor_binding.go): el nodo autoriza una "llave de reclamo"
+    # derivada de su clave. El código de reclamo de la app lleva esa llave y este permiso, sin dirección.
+    return ("NINT:RECLAMO-PERMISO:1\x00" + chain_id + "\x00" + nodo + "\x00" + llave).encode()
+
+
+def mensaje_cuenta_reclamo(chain_id: str, nodo: str, cuenta: str) -> bytes:
+    # Reclamo v2: la llave de reclamo firma la cuenta elegida (en el navegador, en nint.ch/claim).
+    return ("NINT:RECLAMO-CUENTA:1\x00" + chain_id + "\x00" + nodo + "\x00" + cuenta).encode()
+
+
+CAMPOS_RECLAMO = {"reclamo": ("tipo", "nodo", "cuenta", "prueba"),
+                  "reclamo2": ("tipo", "nodo", "llave", "permiso", "cuenta", "prueba")}
+
+
 def reclamo_valido(r, chain_id: str) -> bool:
     import re
+    if isinstance(r, dict) and r.get("tipo") == "reclamo2":
+        try:
+            if not (re.fullmatch(r"[0-9a-f]{64}", r["nodo"]) and re.fullmatch(r"[0-9a-f]{64}", r["llave"])
+                    and r["llave"] != r["nodo"] and cuenta_valida(r["cuenta"])
+                    and re.fullmatch(r"[0-9a-f]{128}", r["permiso"]) and re.fullmatch(r"[0-9a-f]{128}", r["prueba"])):
+                return False
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(r["nodo"])).verify(
+                bytes.fromhex(r["permiso"]), mensaje_permiso_reclamo(chain_id, r["nodo"], r["llave"]))
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(r["llave"])).verify(
+                bytes.fromhex(r["prueba"]), mensaje_cuenta_reclamo(chain_id, r["nodo"], r["cuenta"]))
+            return True
+        except Exception:
+            return False
     try:
         if not (isinstance(r, dict) and r.get("tipo") == "reclamo" and re.fullmatch(r"[0-9a-f]{64}", r["nodo"])
                 and cuenta_valida(r["cuenta"]) and re.fullmatch(r"[0-9a-f]{128}", r["prueba"])):
@@ -542,7 +575,7 @@ def aplicar_reclamos(base: dict, reclamos: list, chain_id: str | None) -> tuple[
     elegidos = {}
     for r in sorted(reclamos, key=canonical):
         if reclamo_valido(r, chain_id) and r["nodo"] in base and "cuenta" not in base[r["nodo"]]:
-            elegidos.setdefault(r["nodo"], {k: r[k] for k in ("tipo", "nodo", "cuenta", "prueba")})
+            elegidos.setdefault(r["nodo"], {k: r[k] for k in CAMPOS_RECLAMO[r["tipo"]]})
     aceptados = [elegidos[k] for k in sorted(elegidos)[:MAX_ALTAS_EPOCA]]
     nodos = dict(base)
     for r in aceptados:
@@ -710,7 +743,8 @@ def main():
         if tesoreria is not None:
             res = export["result"]["epochs"][-1]
             usados = [dict(p, tipo="propuesta_tesoreria") for p in res.get("treasury_proposals", [])] + \
-                     [dict(v, tipo="voto_tesoreria") for v in res.get("treasury_votes", [])]
+                     [dict(v, tipo="voto_tesoreria") for v in res.get("treasury_votes", [])] + \
+                     [dict(x, tipo="delegacion") for x in res.get("delegations", [])]
             (out / "tesoreria.jsonl").write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in usados))
         (out / "modelos.json").write_text(json.dumps(modelos, indent=1, ensure_ascii=False))
         (out / "incluidos.json").write_text(json.dumps(sorted(ya | cerrados(registros, liq))))

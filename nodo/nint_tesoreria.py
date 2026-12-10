@@ -5,6 +5,8 @@ La cuenta de tesorería no tiene clave privada: solo paga una propuesta que apru
 - voto firmado:      "NINT:TESORERIA-VOTO:1\\0" chain_id "\\0" id "\\0" si|no
 - propuesta de versión de software (motor de inferencia o app; no paga, la registra):
                      "NINT:SOFTWARE-PROPUESTA:1\\0" chain_id "\\0" id "\\0" motor|app "\\0" versión "\\0" sha256 "\\0" motivo
+- delegación del voto (quien no vota cuenta con el voto de su delegado; "" la quita):
+                     "NINT:DELEGACION:1\\0" chain_id "\\0" nodo "\\0" delegado "\\0" hora (segundos unix)
 - propuesta de moneda de pago (no paga; admite la moneda en las cajas, o la retira con "-" delante):
                      "NINT:TESORERIA-MONEDA:1\\0" chain_id "\\0" id "\\0" denom "\\0" motivo
 La cadena guarda propuestas y votos, decide al acabar la semana de votación (quórum 1/2, 2/3 sí,
@@ -106,3 +108,38 @@ def para_la_epoca(entradas: list, chain_id: str, resultados_prev: list) -> tuple
             if ("v", v["id"], v["node"]) not in ya and voto_valido(v, chain_id):
                 votos.setdefault((v["id"], v["node"]), v)
     return [props[k] for k in sorted(props)][:20], [votos[k] for k in sorted(votos)]
+
+
+def mensaje_delegacion(chain_id: str, node: str, delegado: str, hora: int) -> bytes:
+    return f"NINT:DELEGACION:1\x00{chain_id}\x00{node}\x00{delegado}\x00{int(hora)}".encode()
+
+
+def delegacion_valida(d, chain_id: str) -> bool:
+    try:
+        return (isinstance(d, dict) and isinstance(d["node"], str) and bool(HUELLA.match(d["node"]))
+                and isinstance(d["delegate"], str) and (d["delegate"] == "" or bool(HUELLA.match(d["delegate"])))
+                and d["delegate"] != d["node"] and isinstance(d["time"], int) and not isinstance(d["time"], bool)
+                and 0 < d["time"] < 2 ** 53
+                and firma_ok(d["node"], mensaje_delegacion(chain_id, d["node"], d["delegate"], d["time"]), d["sig"]))
+    except (KeyError, TypeError):
+        return False
+
+
+def delegaciones_para_la_epoca(entradas: list, chain_id: str, resultados_prev: list) -> list:
+    """La delegación más reciente de cada nodo, si es posterior a la última que ya fue a la cadena
+    (la cadena vuelve a exigir hora mayor). Entrada del buzón: {"tipo":"delegacion","node","delegado","hora","sig"}."""
+    ultima = {}
+    for r in resultados_prev:
+        for d in r.get("delegations", []):
+            ultima[d["node"]] = max(ultima.get(d["node"], 0), d["time"])
+    mejor = {}
+    for e in entradas:
+        if e.get("tipo") != "delegacion":
+            continue
+        d = {"node": e.get("node"), "delegate": e.get("delegado", e.get("delegate")), "time": e.get("hora", e.get("time")),
+             "sig": e.get("sig")}
+        if not delegacion_valida(d, chain_id) or d["time"] <= ultima.get(d["node"], 0):
+            continue
+        if d["node"] not in mejor or (d["time"], d["sig"]) > (mejor[d["node"]]["time"], mejor[d["node"]]["sig"]):
+            mejor[d["node"]] = d
+    return [mejor[k] for k in sorted(mejor)][:200]
