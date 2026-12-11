@@ -32,6 +32,7 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   POST /v1/delegacion                {"tipo":"delegacion","node","delegado","hora","sig"}: quién vota por mí si no voto
   GET  /v1/delegacion/<clave>        {"estado": "hecho" | "pendiente" | "ninguno", "delegado"}
   GET  /v1/votaciones?nodo=<clave>   votaciones abiertas en palabras simples, recuento aproximado y mi voto
+  GET  /v1/saldo/<clave>             NINT del nodo: saldo, recibido por su trabajo, depósito propio y de arranque
   GET  /v1/motor                     motor de inferencia activo, versiones candidatas y sus votaciones
 
 Uso: nint_buzon.py --conf /var/lib/nint-buzon/buzon.json
@@ -67,6 +68,50 @@ def leer_json(p: Path, defecto=None):
         return json.loads(p.read_text())
     except (OSError, ValueError):
         return defecto
+
+
+_B32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+
+def _polymod(v):
+    g, c = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3], 1
+    for x in v:
+        t = c >> 25
+        c = ((c & 0x1ffffff) << 5) ^ x
+        for i in range(5):
+            if (t >> i) & 1:
+                c ^= g[i]
+    return c
+
+
+def bech32(hrp: str, datos: bytes) -> str:
+    acc, bits, v = 0, 0, []
+    for b in datos:
+        acc, bits = (acc << 8) | b, bits + 8
+        while bits >= 5:
+            bits -= 5
+            v.append((acc >> bits) & 31)
+    if bits:
+        v.append((acc << (5 - bits)) & 31)
+    exp = [ord(x) >> 5 for x in hrp] + [0] + [ord(x) & 31 for x in hrp]
+    pm = _polymod(exp + v + [0] * 6) ^ 1
+    return hrp + "1" + "".join(_B32[d] for d in v + [(pm >> 5 * (5 - i)) & 31 for i in range(6)])
+
+
+def bech32_bytes(c: str) -> bytes:
+    v = [_B32.index(x) for x in c[c.rfind("1") + 1:-6]]
+    acc, bits, out = 0, 0, bytearray()
+    for d in v:
+        acc, bits = (acc << 5) | d, bits + 5
+        if bits >= 8:
+            bits -= 8
+            out.append((acc >> bits) & 255)
+    return bytes(out)
+
+
+def cuenta_de_nodo(nodo: str) -> str:
+    """NodeAccount de la cadena (auditor_binding.go): cuenta derivada de la clave, sin clave privada."""
+    return bech32("cosmos", hashlib.sha256(("NINT-NODO-CUENTA-1\x00" + nodo).encode()).digest()[:20])
 
 
 def titulo(p: dict) -> dict:
@@ -544,6 +589,74 @@ class Buzon:
                 "votaciones": lista,
                 "reglas": "aprobada con participación >= 50 %, al menos 3 votantes y 2/3 de sí; tu voto directo manda sobre tu delegación"}
 
+    # --- Saldo del nodo (lo que la app enseña como «NINT recibidos») ------------------------------------
+    def _abci(self, path: str, data: bytes) -> bytes:
+        import base64, urllib.request
+        cuerpo = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "abci_query",
+                             "params": {"path": path, "data": data.hex()}}).encode()
+        req = urllib.request.Request(self.conf["rpc"], data=cuerpo, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            res = json.load(r)["result"]["response"]
+        if res.get("code"):
+            raise ValueError(res.get("log"))
+        return base64.b64decode(res.get("value") or "")
+
+    def _saldo_banco(self, cuenta: str) -> int:
+        def campo(n, t):
+            t = t.encode()
+            return bytes((n << 3 | 2, len(t))) + t
+        raw = self._abci("/cosmos.bank.v1beta1.Query/Balance", campo(1, cuenta) + campo(2, "unint"))
+        def campos(b):
+            i = 0
+            while i < len(b):
+                tag, i = b[i], i + 1
+                ln, sh = 0, 0
+                while True:
+                    x, i = b[i], i + 1
+                    ln |= (x & 127) << sh; sh += 7
+                    if x < 128:
+                        break
+                yield tag >> 3, b[i:i + ln]; i += ln
+        coin = dict(campos(dict(campos(raw)).get(1, b"")))
+        return int(coin.get(2, b"0") or b"0")
+
+    def _guardado(self, clave: bytes) -> bytes:
+        return self._abci("/store/nint/key", clave)
+
+    def saldo(self, k: str) -> tuple[int, dict]:
+        if not HEX64.match(k):
+            return 400, {"error": "clave no válida"}
+        if k not in self.red()["nodos"]:
+            return 404, {"error": "ese nodo no está en la red"}
+        cache = getattr(self, "_saldos", {})
+        if k in cache and cache[k][0] > time.time() - 60:
+            return 200, cache[k][1]
+        nodos = leer_json(Path(self.conf["nodos"]), {})
+        cuenta = nodos.get(k, {}).get("cuenta") or (self.conf.get("cuentas_genesis") or {}).get(k) or cuenta_de_nodo(k)
+        recibido = 0
+        for r in self.resultados():
+            recibido += int((r.get("credits") or {}).get(k, 0)) - int((r.get("fines") or {}).get(k, 0))
+        out = {"cuenta": cuenta, "reclamada": bool(nodos.get(k, {}).get("cuenta")), "decimales": 6,
+               "epoca": self.liquidadas()[-1] if self.liquidadas() else 0, "recibido_unint": max(0, recibido)}
+        if self.conf.get("rpc"):
+            try:
+                a = bech32_bytes(cuenta)
+                out["saldo_unint"] = self._saldo_banco(cuenta)
+                v = self._guardado(bytes([15]) + a)
+                propio = int.from_bytes(v, "big") if len(v) == 8 else 0
+                v = self._guardado(bytes([11]) + a)
+                arranque = None
+                if len(v) == 25:
+                    dado, devuelto, multas = (int.from_bytes(v[i:i + 8], "big") for i in (0, 8, 16))
+                    propio += max(0, devuelto - multas)
+                    arranque = {"adelantado_unint": dado, "cubierto_unint": min(devuelto, dado), "falta_unint": max(0, dado - devuelto)}
+                out.update(deposito_propio_unint=propio, deposito_arranque=arranque)
+            except Exception as e:   # la cadena no responde: se da al menos lo recibido según las épocas
+                out["aviso"] = f"cadena no disponible: {type(e).__name__}"
+        cache[k] = (time.time(), out)
+        self._saldos = cache
+        return 200, out
+
     def estado_reclamo(self, k: str) -> dict:
         c = leer_json(Path(self.conf["nodos"]), {}).get(k, {}).get("cuenta") if HEX64.match(k) else None
         if c:
@@ -633,6 +746,8 @@ def manejador(b: Buzon):
                 return self.responder(200, b.estado_alta(partes[2]))
             if len(partes) == 3 and partes[:2] == ["v1", "delegacion"]:
                 return self.responder(200, b.estado_delegacion(partes[2]))
+            if len(partes) == 3 and partes[:2] == ["v1", "saldo"]:
+                return self.responder(*b.saldo(partes[2]))
             if partes == ["v1", "votaciones"]:
                 return self.responder(200, b.votaciones((parse_qs(u.query).get("nodo") or [""])[0]))
             if len(partes) == 3 and partes[:2] == ["v1", "reclamo"]:

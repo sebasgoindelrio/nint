@@ -138,3 +138,10 @@ class Comite(unittest.TestCase):
                      {"committee": ["x"] * 2, "threshold": 2}, dict(cu, threshold=1)):
             with self.assertRaises(ValueError):
                 E.construir("t", None, [], {}, modelos, comite=malo)
+
+
+class Saldo(unittest.TestCase):
+    def test_cuenta_derivada_igual_que_la_cadena(self):
+        # NodeAccount("ab"*32) calculada con la cadena Go
+        self.assertEqual(B.cuenta_de_nodo("ab" * 32), "cosmos1k27wch73vlv5rpynmy3akwz2prhsckc7dtpeng")
+        self.assertEqual(B.bech32("cosmos", B.bech32_bytes(CUENTA)), CUENTA)
