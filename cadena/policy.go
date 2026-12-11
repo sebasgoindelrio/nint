@@ -47,6 +47,8 @@ type GenesisPolicy struct {
 	EngineHash    string `json:"engine_hash,omitempty"`
 	// Retirada del depósito propio (withdrawals.go): épocas de espera. 0 = 168 (7 días).
 	DepositWaitEpochs int64 `json:"deposit_wait_epochs,omitempty"`
+	// Validadores abiertos después del génesis (validators.go). Falso en el piloto.
+	OpenValidators bool `json:"open_validators,omitempty"`
 }
 type CertifierSig struct {
 	Signer    string `json:"signer"`

@@ -69,7 +69,13 @@ func NewDevnetApp(db dbm.DB, chainID, network string, committee []ed25519.Public
 	engine := Engine{Bank: bank, Store: keys[module], Committee: committee,
 		QuorumThreshold: quorumThreshold, Network: network, Accounts: auditors}
 	ibcm := wireIBC(app, cdc, keys, auth, bank, authority)
-	app.SetBeginBlocker(func(ctx sdk.Context) (sdk.BeginBlock, error) { return sdk.BeginBlock{}, ibcm.beginBlock(ctx) })
+	app.SetBeginBlocker(func(ctx sdk.Context) (sdk.BeginBlock, error) {
+		engine.beginBlockValidators(ctx)
+		return sdk.BeginBlock{}, ibcm.beginBlock(ctx)
+	})
+	app.SetEndBlocker(func(ctx sdk.Context) (sdk.EndBlock, error) {
+		return sdk.EndBlock{ValidatorUpdates: engine.endBlockValidators(ctx)}, nil
+	})
 	RegisterMsgServer(app.MsgServiceRouter(), SettlementServer{Engine: engine})
 	banktypes.RegisterMsgServer(app.MsgServiceRouter(), bankkeeper.NewMsgServerImpl(bank))
 	banktypes.RegisterQueryServer(app.GRPCQueryRouter(), bank)
@@ -98,6 +104,7 @@ func NewDevnetApp(db dbm.DB, chainID, network string, committee []ed25519.Public
 			if err := engine.initPolicy(ctx, *genesis.Policy); err != nil {
 				return nil, err
 			}
+			engine.initValidators(ctx, req.Validators)
 		}
 		if err := auth.Params.Set(ctx, authtypes.DefaultParams()); err != nil {
 			return nil, err

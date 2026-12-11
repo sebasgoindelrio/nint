@@ -128,6 +128,7 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 				ClientTasks         []ClientTask         `json:"client_tasks"`
 				Referrals           []NodeReferral       `json:"referrals"`
 				Withdrawals         []DepositWithdrawal  `json:"deposit_withdrawals"`
+				ValidatorRequests   []ValidatorRequest   `json:"validator_requests"`
 			} `json:"epochs"`
 		} `json:"result"`
 	}
@@ -289,6 +290,12 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 	if err := e.releaseWithdrawals(cache, uint64(checkpoint.Height)); err != nil {
 		return err
 	}
+	// Validadores abiertos: peticiones, faltas y, cada 168 épocas, sorteo de plazas con el faro.
+	seed := cache.KVStore(e.Store).Get(faroKey(uint64(checkpoint.Height)))
+	if seed == nil {
+		seed = []byte(checkpoint.Tip)
+	}
+	e.settleValidators(cache, uint64(checkpoint.Height), seed, summary.ValidatorRequests)
 	// Pagos de clientes: cajas por trabajo, 80 % a los nodos y 20 % a la tesorería; devoluciones.
 	if err := e.applyClientTasks(cache, uint64(checkpoint.Height), summary.ClientTasks); err != nil {
 		return err
