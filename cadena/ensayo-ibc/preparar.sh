@@ -1,7 +1,7 @@
 #!/bin/bash
 # Dos cadenas NINT locales: A (nuestra red) y B (hace de Kava, con "uusdt" en el génesis del laboratorio).
 set -e
-B=/private/tmp/claude-501/s/193862744407/scratchpad/ibc-e2e
+B=${NINT_ENSAYO:-/tmp/nint-ensayo-ibc}
 RLY="$B/../gobin/relayer --home $B/rly"
 COM=1111111111111111111111111111111111111111111111111111111111111111
 rm -rf $B/a $B/b $B/rly

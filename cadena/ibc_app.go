@@ -1,5 +1,8 @@
 package settlement
 
+// ESTADO: NO ACTIVO en el lanzamiento. Los pagos de laboratorios quedan en estudio, pendientes de
+// revisión legal, y no forman parte de la red. El código se conserva para cuando se decida.
+//
 // IBC (decisión de Sebastián, 2026-12-04): los laboratorios pagan solo en stablecoins, todo en la
 // cadena. El USDT nativo vive en Kava y el USDC en Noble; llegan a esta cadena por IBC (ICS-20) como
 // monedas "ibc/<hash>", y la política de génesis (PaymentDenoms) dice cuáles se aceptan en las cajas

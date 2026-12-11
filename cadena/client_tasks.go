@@ -1,5 +1,8 @@
 package settlement
 
+// ESTADO: NO ACTIVO en el lanzamiento. Los pagos de laboratorios quedan en estudio, pendientes de
+// revisión legal, y no forman parte de la red. El código se conserva para cuando se decida.
+//
 // Pago de clientes en la cadena (decisión de Sebastián, 2026-12-04): 80 % a los nodos que hicieron
 // el trabajo y 20 % a la tesorería votada, sin que el fundador ni la empresa toquen el dinero.
 // Todo en la cadena, sin comisión de la empresa y solo en las stablecoins de la política

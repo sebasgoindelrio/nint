@@ -1,10 +1,10 @@
 # NINT: emisión v0.7.4
-Autor: Sebastián Goin. Borrador para discusión, listo para construir la red de prueba. Sustituye a NINT_Emision_v0.7.3.md, que se conserva junto con las versiones anteriores. Qué cuenta como hora final, cómo se verifica, cómo se sanciona y cómo funciona el préstamo del depósito está en NINT_Verificacion_v0.4.md. El registro de cambios está en NINT_Revision_Prelanzamiento_v0.1.md.
+Autor: Sebastián Goin. Reglas de emisión de la red. Sustituye a NINT_Emision_v0.7.3.md, que se conserva junto con las versiones anteriores. Qué cuenta como hora final, cómo se verifica, cómo se sanciona y cómo funciona el préstamo del depósito está en NINT_Verificacion_v0.4.md. El registro de cambios está en NINT_Revision_Prelanzamiento_v0.1.md.
 
-Todos los valores son propuestos para discusión. Las cifras de los ejemplos son ilustrativas, no medidas.
+Las cifras de los ejemplos son ilustrativas, no medidas. Cambios posteriores a esta versión: referidos limitados a 2 niveles (7 dic 2026, regla 15).
 
 ## En palabras simples
-Quién paga. Los clientes del protocolo son empresas que pagan para que se auditen sus modelos de IA. Ese pago financia las tareas de auditoría. Al principio hay además una lista pública de auditorías de modelos públicos, sin comisión, para que haya trabajo antes de que lleguen las empresas.
+Quién paga. NO ACTIVO en el lanzamiento: la idea de que empresas paguen por auditar sus modelos queda en estudio, pendiente de revisión legal, y no forma parte de la red. En el lanzamiento solo hay una lista pública de auditorías de modelos abiertos, sin comisión.
 Quién cobra. Quien hace horas de auditoría verificadas, o vuelve a calcular las de otros para comprobarlas, cobra NINT nuevos: su parte de una cantidad fija que se reparte en cada hora del calendario entre quienes trabajaron (la base), más una tarifa fija por hora trabajada (la bonificación). El 7 % de cada pago es para la tesorería del protocolo. Del resto, el 5 % sube a quien invitó al trabajador, y de ahí hacia arriba por toda la cadena de invitaciones; no se acuña nada extra.
 Cola. La emisión de cada tramo es un 10 % menor que la del anterior. Cuando el tope de un tramo queda por debajo del 1.1 % del tope del tramo 1, la mayor parte del pago de los trabajadores viene de lo que pagan las empresas. La emisión nueva no se detiene.
 Pago directo y depósito. El pago es directo: cada trabajo cobra en cuanto su recibo queda final (entre 2 y 5 horas después; hasta unas 8 si alguien lo discute) y se puede retirar enseguida. Para trabajar, cada auditor deja NINT en garantía. Quien no tiene NINT recibe ese depósito en préstamo de un fondo del protocolo, en orden de llegada, y lo devuelve con el 29 % de sus primeros pagos. Si un trabajo sale mal en la revisión, no cobra ese trabajo y paga una multa del depósito; con la tasa de errores de máquina más alta compatible con nuestras pruebas en GPU, eso cuesta en promedio el 0.18 % de lo que gana (el 0.33 % mientras todos sus trabajos se revisan). Quien hace trampa pierde en promedio, haga lo que haga.
@@ -109,9 +109,9 @@ Fondo y tesorería. El fondo sale de una asignación del génesis que es deuda d
     la regla 13, (1 - tau) x pago, sale primero la comisión de referido:
     c_1 = floor(rho x pago_neto), con rho = 0.05, que pasa a quien lo
     invitó. Ese invitador conserva c_1 - c_2 y pasa c_2 = floor(rho x c_1)
-    a quien lo invitó a él, y así hacia arriba, sin límite de niveles,
-    hasta que la comisión es 0 o la cadena termina; si termina, el último
-    se queda lo que llega. Los restos de redondeo de cada cuenta se
+    a quien lo invitó a él, y ahí se detiene: dos niveles como máximo
+    (cambio del 7 dic 2026; MaxReferralLevels = 2 en referrals.go). Si
+    la cadena termina antes, el último se queda lo que llega. Los restos de redondeo de cada cuenta se
     acumulan en vigésimos y se pagan cuando suman 1 micro NINT (como en el
     código actual, referrals.go). El total pagado es exactamente
     pago_neto: los referidos no acuñan nada extra ni cambian el tope, y
@@ -153,6 +153,7 @@ y pasa 0.2325 a Ana. Si Carla tiene préstamo, devuelve 0.29 x 88.35 =
   invitaciones, pagados del pago neto del trabajador (sin acuñación
   extra). Decisión de Sebastián: 5 % en todos los niveles, sin tope de
   profundidad. Se elimina la idea de limitar a 3 niveles (no era suya).
+  Sustituido el 7 dic 2026: dos niveles como máximo (ver regla 15).
 - Orden explícito de cada pago: tesorería, referido, préstamo.
 - Ejemplo ampliado con referidos.
 
