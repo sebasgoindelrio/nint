@@ -390,7 +390,9 @@ class Buzon:
         if cache and cache[0] == (hechas[-1] if hechas else 0):
             return cache[1]
         ep, orden, altas_hora = self.epocas(), {}, []
-        nombres = list(leer_json(Path(self.conf["red"]), {}).get("nodes", {}))
+        # Orden de los del génesis (empatan en la época 1): "orden_fundadores" de buzon.json (claves), si
+        # está; si no, el de "nodes" en red.json.
+        nombres = list(self.conf.get("orden_fundadores") or leer_json(Path(self.conf["red"]), {}).get("nodes", {}))
         for n in hechas:
             lista = leer_json(ep / str(n) / "nodos.json", {}) or {}
             nuevas = [k for k in lista if k not in orden]
