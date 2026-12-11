@@ -73,6 +73,12 @@ class Buzon(unittest.TestCase):
         self.assertEqual(o[0]["invitados"], 0)
         (self.d / "nodos.json").write_text(json.dumps({p: ({"invitado_por": self.pub[0]} if i in (2, 3) else {}) for i, p in enumerate(self.pub)}))
         self.assertEqual(self.b.estado_alta(self.pub[0])["invitados"], 2)
+        (self.d / "nodos.json").write_text(json.dumps({p: ({"invitado_por": self.pub[0]} if i in (2, 3) else
+                                                           {"invitado_por": self.pub[2]} if i == 4 else {}) for i, p in enumerate(self.pub)}))
+        c, inv = self.b.invitados(self.pub[0])
+        self.assertEqual((c, inv["total"], inv["segundo_nivel"], len(inv["entradas"])), (200, 2, 1, 2))
+        self.assertTrue(inv["entradas"][0]["hora"].endswith(":00:00Z"))
+        self.assertEqual(self.b.invitados("ab" * 32)[0], 404)
         self.assertEqual(self.b.estado_alta("ab" * 32)["estado"], "desconocida")
         self.assertEqual(self.b.red()["nuevos_7d"], 2)   # los 2 admitidos en la época 2 (no los del génesis)
         import os

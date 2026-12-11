@@ -32,6 +32,7 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   POST /v1/delegacion                {"tipo":"delegacion","node","delegado","hora","sig"}: quién vota por mí si no voto
   GET  /v1/delegacion/<clave>        {"estado": "hecho" | "pendiente" | "ninguno", "delegado"}
   GET  /v1/votaciones?nodo=<clave>   votaciones abiertas en palabras simples, recuento aproximado y mi voto
+  GET  /v1/invitados/<clave>         {"total","segundo_nivel","entradas":[{"hora"}]}: quién entró con su código (sin claves)
   GET  /v1/saldo/<clave>             NINT del nodo: saldo, recibido por su trabajo, depósito propio y de arranque
   GET  /v1/motor                     motor de inferencia activo, versiones candidatas y sus votaciones
 
@@ -434,7 +435,7 @@ class Buzon:
         cache = getattr(self, "_orden", None)
         if cache and cache[0] == (hechas[-1] if hechas else 0):
             return cache[1]
-        ep, orden, altas_hora = self.epocas(), {}, []
+        ep, orden, altas_hora, entrada = self.epocas(), {}, [], {}
         # Orden de los del génesis (empatan en la época 1): "orden_fundadores" de buzon.json (claves), si
         # está; si no, el de "nodes" en red.json.
         nombres = list(self.conf.get("orden_fundadores") or leer_json(Path(self.conf["red"]), {}).get("nodes", {}))
@@ -455,17 +456,32 @@ class Buzon:
             pos = lambda k: (nombres.index(k) if k in nombres else len(nombres), horas.get(k, ""), k)
             for k in sorted(nuevas, key=pos):
                 orden[k] = len(orden) + 1
+            try:
+                hora = (ep / str(n) / "LIQUIDADA").stat().st_mtime
+            except OSError:
+                hora = 0
+            for k in nuevas:
+                entrada[k] = hora
             if n != hechas[0]:   # los del génesis no cuentan como nuevos
-                try:
-                    hora = (ep / str(n) / "LIQUIDADA").stat().st_mtime
-                except OSError:
-                    hora = 0
                 altas_hora.extend([hora] * len(nuevas))
         for k in sorted(k for k in leer_json(Path(self.conf["nodos"]), {}) if k not in orden):   # aún sin época liquidada
             orden[k] = len(orden) + 1
         self._orden = (hechas[-1] if hechas else 0, orden)
-        self._altas_hora = altas_hora
+        self._altas_hora, self._entrada = altas_hora, entrada
         return orden
+
+    def invitados(self, k: str) -> tuple[int, dict]:
+        """Quién entró con el código de este nodo, sin claves: total, segundo nivel y la hora (redondeada a
+        la hora) a la que entró cada invitado directo, del más reciente al más antiguo (50 como mucho)."""
+        if not HEX64.match(k) or k not in self.red()["nodos"]:
+            return 404, {"error": "ese nodo no está en la red"}
+        self.orden_alta()
+        nodos = leer_json(Path(self.conf["nodos"]), {})
+        directos = [x for x, v in nodos.items() if isinstance(v, dict) and v.get("invitado_por") == k]
+        segundo = sum(1 for v in nodos.values() if isinstance(v, dict) and v.get("invitado_por") in directos)
+        horas = sorted((self._entrada.get(x, 0) for x in directos), reverse=True)[:50]
+        fmt = lambda h: dt.datetime.fromtimestamp(h - h % 3600, dt.timezone.utc).strftime("%Y-%m-%dT%H:00:00Z")
+        return 200, {"total": len(directos), "segundo_nivel": segundo, "entradas": [{"hora": fmt(h)} for h in horas]}
 
     def nuevos_7d(self) -> int:
         """Nodos admitidos en épocas liquidadas en los últimos 7 días (sin contar los del génesis)."""
@@ -749,6 +765,8 @@ def manejador(b: Buzon):
                 return self.responder(200, b.estado_alta(partes[2]))
             if len(partes) == 3 and partes[:2] == ["v1", "delegacion"]:
                 return self.responder(200, b.estado_delegacion(partes[2]))
+            if len(partes) == 3 and partes[:2] == ["v1", "invitados"]:
+                return self.responder(*b.invitados(partes[2]))
             if len(partes) == 3 and partes[:2] == ["v1", "saldo"]:
                 return self.responder(*b.saldo(partes[2]))
             if partes == ["v1", "votaciones"]:
