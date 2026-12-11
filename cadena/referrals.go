@@ -72,10 +72,8 @@ func (e Engine) RegisterReferral(ctx sdk.Context, invited, inviter sdk.AccAddres
 	if store.Has(referralKey(2, invited)) || store.Has(referralKey(4, invited)) {
 		return errors.New("referral already set or account has earned rewards")
 	}
-	for ancestor := inviter; !ancestor.Empty(); ancestor = followMoved(store, store.Get(referralKey(2, ancestor))) {
-		if ancestor.Equals(invited) {
-			return errors.New("referral would create a cycle")
-		}
+	if isAncestor(store, invited, inviter) {
+		return errors.New("referral would create a cycle")
 	}
 	store.Set(referralKey(2, invited), inviter)
 	return nil
@@ -126,6 +124,12 @@ func followMoved(store storetypes.KVStore, a []byte) sdk.AccAddress {
 // moveReferral pasa a la cuenta nueva el invitador, el resto acumulado, la marca de "ya cobró" y las
 // épocas completadas de la cuenta derivada, y deja el desvío para los invitados que apuntan a la vieja.
 func moveReferral(store storetypes.KVStore, from, to sdk.AccAddress) {
+	// Si la cuenta nueva cuelga de la vieja (la vieja la invitó, directa o indirectamente), tras el desvío
+	// sería su propia invitadora: se corta su enlace y hereda el invitador de la vieja.
+	if isAncestor(store, from, followMoved(store, store.Get(referralKey(2, to)))) {
+		store.Delete(referralKey(2, to))
+		store.Delete(referralKey(3, to))
+	}
 	if inv := store.Get(referralKey(2, from)); inv != nil {
 		if !store.Has(referralKey(2, to)) && !store.Has(referralKey(4, to)) && !followMoved(store, inv).Equals(to) {
 			store.Set(referralKey(2, to), inv)
@@ -145,6 +149,22 @@ func moveReferral(store storetypes.KVStore, from, to sdk.AccAddress) {
 		store.Delete(referralKey(5, from))
 	}
 	store.Set(movedKey(from), to)
+}
+
+// maxReferralWalk acota cualquier recorrido de la cadena de invitadores: aunque el estado tuviera un
+// ciclo, ningún bloque puede quedarse colgado. Con más saltos que esto se trata como ciclo.
+const maxReferralWalk = 256
+
+// isAncestor dice si target aparece en la cadena de invitadores que empieza en start (start incluido).
+func isAncestor(store storetypes.KVStore, target, start sdk.AccAddress) bool {
+	ancestor := start
+	for i := 0; i < maxReferralWalk && !ancestor.Empty(); i++ {
+		if ancestor.Equals(target) {
+			return true
+		}
+		ancestor = followMoved(store, store.Get(referralKey(2, ancestor)))
+	}
+	return !ancestor.Empty()
 }
 
 func completed(store storetypes.KVStore, a sdk.AccAddress) uint64 {
