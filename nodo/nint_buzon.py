@@ -5,9 +5,10 @@ firmados y descargan los de los demás. El buzón no puede falsificar nada: todo
 firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar las firmas.
 
   GET  /instalar.sh                  instalador de un nodo (y /archivos/<nombre> para sus ficheros)
-  GET  /v1/red                       red, nodos aprobados (clave -> nombre) y modelos
+  GET  /v1/red                       red, nodos aprobados (clave -> nombre), modelos y "nuevos_7d" (admitidos en 7 días)
   POST /v1/alta                      {"clave_publica","clase_hw","hora","firma"}  (firmado por esa clave)
-  GET  /v1/alta/<clave>              {"estado": "aprobada" | "pendiente" | "desconocida"}
+  GET  /v1/alta/<clave>              {"estado": "aprobada" | "pendiente" | "desconocida"}; si aprobada, "orden" (número
+                                     de nodo fundador: 1 = el primero) y "total"
   POST /v1/registros                 líneas JSON firmadas (respuestas y verificaciones) de nodos aprobados
   GET  /v1/registros/<nombre>/       ficheros de ese nodo con su tamaño
   GET  /v1/epocas                    épocas propuestas y sus ficheros (para los firmantes del comité)
@@ -16,6 +17,8 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   GET  /v1/registros/<nombre>/<f>?desde=N   el fichero a partir del byte N
   POST /v1/reclamo                   {"tipo":"reclamo","nodo","cuenta","prueba"}: cuenta cosmos1… donde cobra
                                      un nodo admitido (firmada por su clave; se aplica en la época siguiente)
+                                     o {"tipo":"reclamo2","nodo","llave","permiso","cuenta","prueba"}: código de reclamo
+                                     de la app (llave de reclamo con permiso del nodo) que se pega en nint.ch/claim
   GET  /v1/reclamo/<clave>           {"estado": "hecho" (con "cuenta") | "pendiente" | "ninguno"}
   POST /v1/referido                  {"tipo":"referido","nodo","invitador","firma"}: qué nodo me invitó (una vez)
   GET  /v1/referido/<clave>          {"estado": "hecho" | "pendiente" | "ninguno", "invitador"}
@@ -26,6 +29,11 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   GET  /v1/generador                 estado del generador de pruebas de las últimas épocas (faro + historia)
   POST /v1/tesoreria                 propuesta o voto de tesorería firmado por un nodo admitido
   GET  /v1/tesoreria                 propuestas que ya entraron en alguna época liquidada
+  POST /v1/delegacion                {"tipo":"delegacion","node","delegado","hora","sig"}: quién vota por mí si no voto
+  GET  /v1/delegacion/<clave>        {"estado": "hecho" | "pendiente" | "ninguno", "delegado"}
+  GET  /v1/votaciones?nodo=<clave>   votaciones abiertas en palabras simples, recuento aproximado y mi voto
+  GET  /v1/invitados/<clave>         {"total","segundo_nivel","entradas":[{"hora"}]}: quién entró con su código (sin claves)
+  GET  /v1/saldo/<clave>             NINT del nodo: saldo, recibido por su trabajo, depósito propio y de arranque
   GET  /v1/motor                     motor de inferencia activo, versiones candidatas y sus votaciones
 
 Uso: nint_buzon.py --conf /var/lib/nint-buzon/buzon.json
@@ -50,7 +58,8 @@ NOMBRE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 DISTRIBUIDOS = {"instalar-nodo.sh", "instalar-nodo.ps1", "ciclo_nodo.py", "buzon.pem",
                 "instalar-firmante.sh", "instalar-firmante.ps1", "nint_epoca.py", "nint_sorteo.py", "nint_firmante.py",
                 "nint_firmante_red.py", "red.json", "nodos-inicio.json", "nint_nodo.py", "nint_enlace.py", "nint_policy_v2.py", "casos.json", "modelos.json",
-                "ciclo-nodo.sh", "SHA256SUMS", "nint_escalada.py", "nint_emision.py", "nint_tesoreria.py", "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_motor.py"}
+                "ciclo-nodo.sh", "SHA256SUMS", "nint_escalada.py", "nint_emision.py", "nint_tesoreria.py", "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_motor.py",
+                "nint_app.py", "nint_puente_mac.py"}
 EPOCA_FICHEROS = {"export.json", "checkpoint.json", "registros.jsonl", "nodos.json", "modelos.json", "altas.jsonl", "reclamos.jsonl", "referidos.jsonl",
                   "escaladas.jsonl", "pesos.json", "tesoreria.jsonl", "trabajos.jsonl", "incluidos.json", "pendientes.json", "retencion.json", "paquete.json", "LIQUIDADA"}
 FICHERO = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$")
@@ -61,6 +70,69 @@ def leer_json(p: Path, defecto=None):
         return json.loads(p.read_text())
     except (OSError, ValueError):
         return defecto
+
+
+_B32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+
+def _polymod(v):
+    g, c = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3], 1
+    for x in v:
+        t = c >> 25
+        c = ((c & 0x1ffffff) << 5) ^ x
+        for i in range(5):
+            if (t >> i) & 1:
+                c ^= g[i]
+    return c
+
+
+def bech32(hrp: str, datos: bytes) -> str:
+    acc, bits, v = 0, 0, []
+    for b in datos:
+        acc, bits = (acc << 8) | b, bits + 8
+        while bits >= 5:
+            bits -= 5
+            v.append((acc >> bits) & 31)
+    if bits:
+        v.append((acc << (5 - bits)) & 31)
+    exp = [ord(x) >> 5 for x in hrp] + [0] + [ord(x) & 31 for x in hrp]
+    pm = _polymod(exp + v + [0] * 6) ^ 1
+    return hrp + "1" + "".join(_B32[d] for d in v + [(pm >> 5 * (5 - i)) & 31 for i in range(6)])
+
+
+def bech32_bytes(c: str) -> bytes:
+    v = [_B32.index(x) for x in c[c.rfind("1") + 1:-6]]
+    acc, bits, out = 0, 0, bytearray()
+    for d in v:
+        acc, bits = (acc << 5) | d, bits + 5
+        if bits >= 8:
+            bits -= 8
+            out.append((acc >> bits) & 255)
+    return bytes(out)
+
+
+def cuenta_de_nodo(nodo: str) -> str:
+    """NodeAccount de la cadena (auditor_binding.go): cuenta derivada de la clave, sin clave privada."""
+    return bech32("cosmos", hashlib.sha256(("NINT-NODO-CUENTA-1\x00" + nodo).encode()).digest()[:20])
+
+
+def titulo(p: dict) -> dict:
+    """Título en palabras simples de una propuesta (ES y EN) y su tipo."""
+    motivo = (p.get("memo") or "").strip()
+    if p.get("generator"):
+        t = ("generador", f"Nueva versión del generador de pruebas: {p['generator']}", f"New test generator version: {p['generator']}")
+    elif p.get("software") == "motor":
+        t = ("motor", f"Nuevo motor de los nodos {p.get('software_version')}", f"New node engine {p.get('software_version')}")
+    elif p.get("software"):
+        t = ("app", f"Nueva versión de la app {p.get('software_version')}", f"New app version {p.get('software_version')}")
+    elif p.get("denom"):
+        d = p["denom"]
+        t = ("moneda", f"Dejar de aceptar pagos en {d[1:]}" if d.startswith("-") else f"Aceptar pagos en {d}",
+             f"Stop accepting payments in {d[1:]}" if d.startswith("-") else f"Accept payments in {d}")
+    else:
+        n = f"{int(p.get('amount_unint', 0)) / 1e6:g} {p.get('coin') or 'NINT'}"
+        t = ("pago", f"Pagar {n} del fondo común", f"Pay {n} from the common fund")
+    return {"tipo": t[0], "titulo_es": t[1], "titulo_en": t[2], "motivo": motivo}
 
 
 class Buzon:
@@ -90,7 +162,7 @@ class Buzon:
         return {"network": red.get("network"), "chain_id": red.get("chain_id"),
                 "nodos": {k: nombres.get(k, k[:16]) for k in sorted(nodos)},
                 "modelos": leer_json(Path(self.conf["modelos"]), {}).get("modelos", []),
-                "modelos_laboratorio": self.modelos_laboratorio()}
+                "modelos_laboratorio": self.modelos_laboratorio(), "nuevos_7d": self.nuevos_7d()}
 
     def modelos_laboratorio(self) -> list:
         """Modelos de laboratorios con trabajo abierto en la última época liquidada (se auditan enteros)."""
@@ -165,7 +237,7 @@ class Buzon:
             return 200, {"estado": "hecho", "cuenta": nodos[d["nodo"]]["cuenta"]}
         with self.cerrojo:
             (self.datos / "reclamos" / f"{d['nodo']}.json").write_text(
-                json.dumps({k: d[k] for k in ("tipo", "nodo", "cuenta", "prueba")}))
+                json.dumps({k: d[k] for k in E.CAMPOS_RECLAMO[d["tipo"]]}))
         return 200, {"estado": "pendiente"}
 
     def referido(self, d: dict) -> tuple[int, dict]:
@@ -352,6 +424,259 @@ class Buzon:
             version, huella = g.VERSION, g.huella()
         return {"chain_id": self.red()["chain_id"], "version": version, "huella": huella, "bloques": bloques}
 
+    # --- Número de nodo fundador -------------------------------------------------------------------
+    def liquidadas(self) -> list:
+        ep = self.epocas()
+        return sorted((int(x.name) for x in ep.iterdir() if x.name.isdigit() and (x / "LIQUIDADA").exists())) if ep else []
+
+    def orden_alta(self) -> dict:
+        """clave -> número de nodo fundador. Los del génesis primero (en el orden de red.json), después
+        los admitidos época a época (por la hora de su alta y la clave). Se recalcula al liquidar una época."""
+        hechas = self.liquidadas()
+        cache = getattr(self, "_orden", None)
+        if cache and cache[0] == (hechas[-1] if hechas else 0):
+            return cache[1]
+        ep, orden, altas_hora, entrada = self.epocas(), {}, [], {}
+        # Orden de los del génesis (empatan en la época 1): "orden_fundadores" de buzon.json (claves), si
+        # está; si no, el de "nodes" en red.json.
+        nombres = list(self.conf.get("orden_fundadores") or leer_json(Path(self.conf["red"]), {}).get("nodes", {}))
+        for n in hechas:
+            lista = leer_json(ep / str(n) / "nodos.json", {}) or {}
+            nuevas = [k for k in lista if k not in orden]
+            if not nuevas:
+                continue
+            horas = {}
+            f = ep / str(n) / "altas.jsonl"
+            if f.exists():
+                for l in f.read_text(encoding="utf-8").splitlines():
+                    try:
+                        al = json.loads(l)
+                        horas[al["clave_publica"]] = str(al.get("hora", ""))
+                    except (ValueError, KeyError, TypeError):
+                        pass
+            pos = lambda k: (nombres.index(k) if k in nombres else len(nombres), horas.get(k, ""), k)
+            for k in sorted(nuevas, key=pos):
+                orden[k] = len(orden) + 1
+            try:
+                hora = (ep / str(n) / "LIQUIDADA").stat().st_mtime
+            except OSError:
+                hora = 0
+            for k in nuevas:
+                entrada[k] = hora
+            if n != hechas[0]:   # los del génesis no cuentan como nuevos
+                altas_hora.extend([hora] * len(nuevas))
+        for k in sorted(k for k in leer_json(Path(self.conf["nodos"]), {}) if k not in orden):   # aún sin época liquidada
+            orden[k] = len(orden) + 1
+        self._orden = (hechas[-1] if hechas else 0, orden)
+        self._altas_hora, self._entrada = altas_hora, entrada
+        return orden
+
+    def invitados(self, k: str) -> tuple[int, dict]:
+        """Quién entró con el código de este nodo, sin claves: total, segundo nivel y la hora (redondeada a
+        la hora) a la que entró cada invitado directo, del más reciente al más antiguo (50 como mucho)."""
+        if not HEX64.match(k) or k not in self.red()["nodos"]:
+            return 404, {"error": "ese nodo no está en la red"}
+        self.orden_alta()
+        nodos = leer_json(Path(self.conf["nodos"]), {})
+        directos = [x for x, v in nodos.items() if isinstance(v, dict) and v.get("invitado_por") == k]
+        segundo = sum(1 for v in nodos.values() if isinstance(v, dict) and v.get("invitado_por") in directos)
+        horas = sorted((self._entrada.get(x, 0) for x in directos), reverse=True)[:50]
+        fmt = lambda h: dt.datetime.fromtimestamp(h - h % 3600, dt.timezone.utc).strftime("%Y-%m-%dT%H:00:00Z")
+        return 200, {"total": len(directos), "segundo_nivel": segundo, "entradas": [{"hora": fmt(h)} for h in horas]}
+
+    def nuevos_7d(self) -> int:
+        """Nodos admitidos en épocas liquidadas en los últimos 7 días (sin contar los del génesis)."""
+        if self.epocas() is None:
+            return 0
+        self.orden_alta()
+        return sum(1 for h in getattr(self, "_altas_hora", []) if h >= time.time() - 7 * 86400)
+
+    def estado_alta(self, k: str) -> dict:
+        if k in self.red()["nodos"]:
+            orden = self.orden_alta()
+            nodos = leer_json(Path(self.conf["nodos"]), {})
+            invitados = sum(1 for v in nodos.values() if isinstance(v, dict) and v.get("invitado_por") == k)
+            return {"estado": "aprobada", "invitados": invitados,
+                    **({"orden": orden[k], "total": len(orden)} if k in orden else {})}
+        return {"estado": "pendiente" if HEX64.match(k) and (self.datos / "altas" / f"{k}.json").exists() else "desconocida"}
+
+    # --- Delegación y votaciones --------------------------------------------------------------------
+    def resultados(self) -> list:
+        hechas = self.liquidadas()
+        return leer_json(self.epocas() / str(hechas[-1]) / "export.json", {}).get("result", {}).get("epochs", []) if hechas else []
+
+    def delegaciones_en_cadena(self, res: list | None = None) -> dict:
+        """nodo -> {"delegado", "time"} según lo que ya entró en épocas liquidadas (la más reciente)."""
+        out = {}
+        for r in (self.resultados() if res is None else res):
+            for d in r.get("delegations", []):
+                if d["time"] > out.get(d["node"], {}).get("time", 0):
+                    out[d["node"]] = {"delegado": d["delegate"], "time": d["time"]}
+        return out
+
+    def delegacion(self, d: dict) -> tuple[int, dict]:
+        import nint_tesoreria as te
+        cid, nodos = self.red()["chain_id"], self.red()["nodos"]
+        x = {"node": d.get("node"), "delegate": d.get("delegado"), "time": d.get("hora"), "sig": d.get("sig")}
+        if not te.delegacion_valida(x, cid):
+            return 400, {"error": "delegación mal firmada (node, delegado de 64 hex o \"\", hora en segundos, sig)"}
+        if x["node"] not in nodos:
+            return 403, {"error": "el nodo todavía no está admitido"}
+        if x["delegate"] and x["delegate"] not in nodos:
+            return 404, {"error": "no hay ningún nodo con esa clave en la red"}
+        if abs(x["time"] - time.time()) > 86400:
+            return 400, {"error": "la hora no cuadra con la de ahora"}
+        f = self.datos / "tesoreria" / f"delegacion-{x['node']}.json"
+        with self.cerrojo:
+            prev = leer_json(f, {}) or {}
+            if prev.get("hora", 0) >= x["time"]:
+                return 409, {"error": "ya hay una delegación más reciente"}
+            f.write_text(json.dumps({"tipo": "delegacion", "node": x["node"], "delegado": x["delegate"],
+                                     "hora": x["time"], "sig": x["sig"]}))
+        return 200, {"estado": "pendiente", "delegado": x["delegate"] or None}
+
+    def estado_delegacion(self, k: str) -> dict:
+        if not HEX64.match(k):
+            return {"estado": "ninguno"}
+        hecha = self.delegaciones_en_cadena().get(k)
+        f = leer_json(self.datos / "tesoreria" / f"delegacion-{k}.json", {}) or {}
+        if f and f.get("hora", 0) > (hecha or {}).get("time", 0):
+            return {"estado": "pendiente", "delegado": f.get("delegado") or None}
+        if hecha and hecha["delegado"]:
+            return {"estado": "hecho", "delegado": hecha["delegado"]}
+        return {"estado": "ninguno", "delegado": None}
+
+    def pesos_voto(self) -> tuple[dict, dict, bool]:
+        """(cuenta -> peso, nodo -> cuenta, exacto). De `nintred pesos` si el coordinador lo deja
+        (conf "pesos" o pesos.json de la última época); si no, un voto por nodo (aproximado)."""
+        hechas = self.liquidadas()
+        for f in ([Path(self.conf["pesos"])] if self.conf.get("pesos") else []) + \
+                 ([self.epocas() / str(hechas[-1]) / "pesos.json"] if hechas else []):
+            p = leer_json(f)
+            if isinstance(p, dict) and p.get("cuentas"):
+                return p["cuentas"], p.get("nodos", {}), True
+        nodos = self.red()["nodos"]
+        return {k: 1 for k in nodos}, {k: k for k in nodos}, False
+
+    def votaciones(self, yo: str) -> dict:
+        import datetime as _dt
+        res = self.resultados()
+        ultima = self.liquidadas()[-1] if self.liquidadas() else 0
+        props = self.propuestas()["propuestas"]
+        votos = {}
+        for r in res:
+            for v in r.get("treasury_votes", []):
+                votos.setdefault(v["id"], {}).setdefault(v["node"], v["yes"])
+        # votos aún sin época (los que acaban de llegar al buzón)
+        import nint_tesoreria as te
+        cid = self.red()["chain_id"]
+        for f in (self.datos / "tesoreria").glob("*.json"):
+            e = leer_json(f, {}) or {}
+            if e.get("tipo") == "voto_tesoreria" and te.voto_valido({k: e.get(k) for k in ("id", "node", "yes", "sig")}, cid):
+                votos.setdefault(e["id"], {}).setdefault(e["node"], e["yes"])
+        pesos, cuenta_de, exacto = self.pesos_voto()
+        delegs = {k: v["delegado"] for k, v in self.delegaciones_en_cadena(res).items() if v["delegado"]}
+        cuenta = lambda n: cuenta_de.get(n, n)
+        total = sum(pesos.values()) or 1
+        tope = total * 21 // 100
+        lista = []
+        for i, p in sorted(props.items(), key=lambda x: -x[1]["epoca"]):
+            cierra = p["epoca"] + VOTACION_EPOCAS
+            if ultima >= cierra:
+                continue
+            directos = {cuenta(n): y for n, y in votos.get(i, {}).items()}
+            si = sum(pesos.get(c, 0) for c, y in directos.items() if y)
+            no = sum(pesos.get(c, 0) for c, y in directos.items() if not y)
+            llevado = {}
+            for n, dl in sorted(delegs.items()):
+                c, cd = cuenta(n), cuenta(dl)
+                if c in directos or cd not in directos or c == cd:
+                    continue
+                w = min(pesos.get(c, 0), tope - min(llevado.get(cd, 0), tope))
+                llevado[cd] = llevado.get(cd, 0) + w
+                si, no = (si + w, no) if directos[cd] else (si, no + w)
+            mi = votos.get(i, {}).get(yo)
+            via = mi is None and yo in delegs and delegs[yo] in votos.get(i, {})
+            lista.append({"id": i, **titulo(p), "abre": p["epoca"], "cierra": cierra,
+                          "cierra_hora": (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=cierra - ultima)).strftime("%Y-%m-%dT%H:00Z"),
+                          "si_pct": round(100 * si / total, 1), "no_pct": round(100 * no / total, 1),
+                          "participacion_pct": round(100 * (si + no) / total, 1),
+                          "mi_voto": mi if mi is not None else (votos[i][delegs[yo]] if via else None), "via_delegado": via})
+        mio = self.estado_delegacion(yo) if HEX64.match(yo) else {}
+        return {"chain_id": cid, "epoca": ultima, "exacto": exacto,
+                "mi_peso": pesos.get(cuenta(yo), 0) if HEX64.match(yo) else 0,
+                "mi_delegado": mio.get("delegado"), "mi_invitador": self.estado_referido(yo).get("invitador") or "",
+                "votaciones": lista,
+                "reglas": "aprobada con participación >= 50 %, al menos 3 votantes y 2/3 de sí; tu voto directo manda sobre tu delegación"}
+
+    # --- Saldo del nodo (lo que la app enseña como «NINT recibidos») ------------------------------------
+    def _abci(self, path: str, data: bytes) -> bytes:
+        import base64, urllib.request
+        cuerpo = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "abci_query",
+                             "params": {"path": path, "data": data.hex()}}).encode()
+        req = urllib.request.Request(self.conf["rpc"], data=cuerpo, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            res = json.load(r)["result"]["response"]
+        if res.get("code"):
+            raise ValueError(res.get("log"))
+        return base64.b64decode(res.get("value") or "")
+
+    def _saldo_banco(self, cuenta: str) -> int:
+        def campo(n, t):
+            t = t.encode()
+            return bytes((n << 3 | 2, len(t))) + t
+        raw = self._abci("/cosmos.bank.v1beta1.Query/Balance", campo(1, cuenta) + campo(2, "unint"))
+        def campos(b):
+            i = 0
+            while i < len(b):
+                tag, i = b[i], i + 1
+                ln, sh = 0, 0
+                while True:
+                    x, i = b[i], i + 1
+                    ln |= (x & 127) << sh; sh += 7
+                    if x < 128:
+                        break
+                yield tag >> 3, b[i:i + ln]; i += ln
+        coin = dict(campos(dict(campos(raw)).get(1, b"")))
+        return int(coin.get(2, b"0") or b"0")
+
+    def _guardado(self, clave: bytes) -> bytes:
+        return self._abci("/store/nint/key", clave)
+
+    def saldo(self, k: str) -> tuple[int, dict]:
+        if not HEX64.match(k):
+            return 400, {"error": "clave no válida"}
+        if k not in self.red()["nodos"]:
+            return 404, {"error": "ese nodo no está en la red"}
+        cache = getattr(self, "_saldos", {})
+        if k in cache and cache[k][0] > time.time() - 60:
+            return 200, cache[k][1]
+        nodos = leer_json(Path(self.conf["nodos"]), {})
+        cuenta = nodos.get(k, {}).get("cuenta") or (self.conf.get("cuentas_genesis") or {}).get(k) or cuenta_de_nodo(k)
+        recibido = 0
+        for r in self.resultados():
+            recibido += int((r.get("credits") or {}).get(k, 0)) - int((r.get("fines") or {}).get(k, 0))
+        out = {"cuenta": cuenta, "reclamada": bool(nodos.get(k, {}).get("cuenta")), "decimales": 6,
+               "epoca": self.liquidadas()[-1] if self.liquidadas() else 0, "recibido_unint": max(0, recibido)}
+        if self.conf.get("rpc"):
+            try:
+                a = bech32_bytes(cuenta)
+                out["saldo_unint"] = self._saldo_banco(cuenta)
+                v = self._guardado(bytes([15]) + a)
+                propio = int.from_bytes(v, "big") if len(v) == 8 else 0
+                v = self._guardado(bytes([11]) + a)
+                arranque = None
+                if len(v) == 25:
+                    dado, devuelto, multas = (int.from_bytes(v[i:i + 8], "big") for i in (0, 8, 16))
+                    propio += max(0, devuelto - multas)
+                    arranque = {"adelantado_unint": dado, "cubierto_unint": min(devuelto, dado), "falta_unint": max(0, dado - devuelto)}
+                out.update(deposito_propio_unint=propio, deposito_arranque=arranque)
+            except Exception as e:   # la cadena no responde: se da al menos lo recibido según las épocas
+                out["aviso"] = f"cadena no disponible: {type(e).__name__}"
+        cache[k] = (time.time(), out)
+        self._saldos = cache
+        return 200, out
+
     def estado_reclamo(self, k: str) -> dict:
         c = leer_json(Path(self.conf["nodos"]), {}).get(k, {}).get("cuenta") if HEX64.match(k) else None
         if c:
@@ -438,10 +763,15 @@ def manejador(b: Buzon):
                     return self.responder(200, crudo=(ep / partes[2] / partes[3]).read_bytes())
                 return self.responder(404, {"error": "no existe"})
             if len(partes) == 3 and partes[:2] == ["v1", "alta"]:
-                k = partes[2]
-                if k in b.red()["nodos"]:
-                    return self.responder(200, {"estado": "aprobada"})
-                return self.responder(200, {"estado": "pendiente" if HEX64.match(k) and (b.datos / "altas" / f"{k}.json").exists() else "desconocida"})
+                return self.responder(200, b.estado_alta(partes[2]))
+            if len(partes) == 3 and partes[:2] == ["v1", "delegacion"]:
+                return self.responder(200, b.estado_delegacion(partes[2]))
+            if len(partes) == 3 and partes[:2] == ["v1", "invitados"]:
+                return self.responder(*b.invitados(partes[2]))
+            if len(partes) == 3 and partes[:2] == ["v1", "saldo"]:
+                return self.responder(*b.saldo(partes[2]))
+            if partes == ["v1", "votaciones"]:
+                return self.responder(200, b.votaciones((parse_qs(u.query).get("nodo") or [""])[0]))
             if len(partes) == 3 and partes[:2] == ["v1", "reclamo"]:
                 return self.responder(200, b.estado_reclamo(partes[2]))
             if len(partes) == 3 and partes[:2] == ["v1", "referido"]:
@@ -510,6 +840,12 @@ def manejador(b: Buzon):
                 except ValueError:
                     return self.responder(400, {"error": "JSON no válido"})
                 return self.responder(*b.tesoreria(d if isinstance(d, dict) else {}))
+            if self.path == "/v1/delegacion":
+                try:
+                    d = json.loads(cuerpo)
+                except ValueError:
+                    return self.responder(400, {"error": "JSON no válido"})
+                return self.responder(*b.delegacion(d if isinstance(d, dict) else {}))
             if self.path == "/v1/escalada":
                 try:
                     d = json.loads(cuerpo)

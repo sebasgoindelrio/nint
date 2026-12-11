@@ -5,7 +5,7 @@
 # Descargas fijadas por huella (se comprueban antes de usarlas).
 set -eu
 AQUI="$(cd "$(dirname "$0")" && pwd)"; NODO="$(cd "$AQUI/.." && pwd)"
-B="$1"; URL="${2:?falta la URL del servidor NINT}"
+B="$1"; URL="${2:-https://SERVIDOR-NINT}"
 # MOTOR=llamacpp: variante sin Ollama (Ollama con logprobs pide macOS 14). Lleva llama.cpp oficial
 # (b12977, macOS 13.3 o posterior), el mismo binario que ya aprobó la red para el motor llama.cpp.
 MOTOR="${MOTOR:-ollama}"

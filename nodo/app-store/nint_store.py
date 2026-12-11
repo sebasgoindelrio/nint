@@ -1,4 +1,4 @@
-"""NINT para la Microsoft Store (Windows 10/11, 64 bits). Versión 0.1.3.
+"""NINT para la Microsoft Store (Windows 10/11, 64 bits). Versión 0.1.7.
 
 Dos modos del mismo programa, los dos sin consola:
   pythonw -m nint_store           ventana: estado del nodo, números, invitación, pausa y ajustes
@@ -16,6 +16,11 @@ Normas de la tienda que se respetan:
 Novedades de la 0.1.2: ventana nueva (inglés por defecto, botón ES), código de invitación, errores
 claros con «copiar diagnóstico», como máximo medio procesador, pausa con batería baja (o solo
 enchufado, si se elige), espera al azar antes de la primera descarga del modelo y horas locales.
+
+Novedades de la 0.1.7: tarjeta gráfica (Vulkan: NVIDIA, AMD e Intel) para el motor, con vuelta sola al
+procesador si la tarjeta da error en este equipo; y «prestar memoria a la red» (casilla en Ajustes, marcada
+por defecto): el trozo oficial de llama.cpp viene en el paquete (carpeta trozo) y nint_presta lo usa solo cuando la
+red se lo pide a este equipo.
 """
 import datetime as dt
 import json
@@ -34,7 +39,7 @@ import urllib.request
 
 APP = Path(__file__).resolve().parent                  # <paquete>\app
 PAQ = APP.parent                                       # carpeta del paquete (solo lectura)
-C = APP / "nodo"                                       # código del nodo, fijo en el paquete
+C_PAQUETE = APP / "nodo"                               # código del nodo que trae el paquete
 PY = PAQ / "python" / "python.exe"
 PYW = PAQ / "python" / "pythonw.exe"
 OLLAMA = PAQ / "motor" / "ollama.exe"
@@ -42,6 +47,7 @@ ICONO = PAQ / "assets" / "icono-ventana.png"
 DATA = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "NINT-Store"
 CONF = DATA / "nodo.json"
 DATOS = DATA / "datos"
+C = DATA / "codigo"                                     # código del nodo en uso: se pone al día solo (0.1.5)
 LOG = DATOS / "ciclo.log"
 MOTOR_LOG = DATOS / "motor.log"
 ESTADO = DATA / "estado-app.json"
@@ -52,6 +58,13 @@ VERSION = (APP / "version").read_text().strip() if (APP / "version").exists() el
 OL = "http://127.0.0.1:11436"
 PUERTO_UNICO = 11437                                   # un solo proceso de fondo a la vez
 CADA = 20 * 60
+FIRMA = DATA / "firmante"                               # firmante del comité (0.1.4): su llave y sus épocas
+FIRMA_COD = FIRMA / "codigo"                            # su código: copia escribible que se pone al día sola
+FIRMA_CADA = 10 * 60
+RAM_MIN_NODO = 6                                        # GB: por debajo, "solo firmante" (no baja el modelo)
+FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
+                "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_nodo.py", "nint_policy_v2.py",
+                "nint_firmante.py", "nint_firmante_red.py", "modelos.json")
 CPU_MAX = 50                                           # % del procesador como máximo (todo el trabajo)
 BATERIA_MIN = 40                                       # sin cargador y por debajo de esto: pausa
 DISCO_MIN = 3 * 1024 ** 3                              # libre necesario para bajar el primer modelo
@@ -61,6 +74,12 @@ HITOS = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 ENV = dict(os.environ, OLLAMA_HOST="127.0.0.1:11436", OLLAMA_MODELS=str(DATA / "modelos"),
            OLLAMA_KEEP_ALIVE="5m", PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+TROZO = PAQ / "trozo"                                  # llama.cpp oficial b12977 (0.1.7): prestar memoria
+RPC_EXE = TROZO / "ggml-rpc-server.exe"
+LLAMA_EXE = TROZO / "llama-server.exe"
+GPU_OFF = DATA / "gpu-desactivada"                     # Vulkan falló en este equipo: el motor va con el procesador
+GPU_FALLOS_MAX = 3                                     # ciclos seguidos con error del nodo, con tarjeta, antes de apagarla
+MOTOR_PID = DATA / "motor.pid"                         # el Ollama que arrancó esta app (nunca se toca otro)
 
 
 def ahora() -> str:
@@ -96,9 +115,25 @@ def poner_estado(**k):
     escribir_json(ESTADO, e)
 
 
+def idioma_sistema() -> str:
+    """Idioma del ordenador: "es" si Windows (o el sistema) está en español; si no, "en"."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            return "es" if (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x0A else "en"
+        import locale
+        loc = (locale.getlocale()[0] or os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES")
+               or os.environ.get("LANG") or "")
+        return "es" if loc.lower().startswith("es") else "en"
+    except Exception:
+        return "en"
+
+
 def ajustes() -> dict:
-    a = {"idioma": "en", "solo_enchufado": False}
-    a.update(leer_json(AJUSTES, {}))
+    a = {"idioma": idioma_sistema(), "solo_enchufado": False}
+    a.update(leer_json(AJUSTES, {}))   # lo que eligió la persona (botón ES/EN) manda
+    if a.get("idioma") not in ("es", "en"):
+        a["idioma"] = idioma_sistema()
     return a
 
 
@@ -210,6 +245,147 @@ class Fallo(Exception):
 
 # ---------------------------------------------------------------- trabajo de fondo
 
+MODELOS = DATA / "modelos.json"                         # lista de modelos de la red, filtrada por la memoria del equipo
+
+
+def cabe(m: dict) -> bool:
+    """¿Cabe este modelo en el equipo? 'min_ram_gb' en modelos.json (0 si falta). Se redondea la memoria
+    total, porque Windows enseña 7,7 GB en un equipo de 8."""
+    return round(ram_total_gb()) >= float(m.get("min_ram_gb") or 0)
+
+
+def poner_al_dia_modelos():
+    """La lista de modelos se baja del buzón como dato (comprobada contra SHA256SUMS) y se guarda solo con
+    los que caben en este equipo. Sin red o con huella distinta se usa la última buena o la del paquete."""
+    lista = None
+    try:
+        sumas = {p[1]: p[0] for p in (l.split() for l in urllib.request.urlopen(URL + "/archivos/SHA256SUMS", timeout=30)
+                                     .read().decode().splitlines()) if len(p) >= 2}
+        datos = urllib.request.urlopen(URL + "/archivos/modelos.json", timeout=30).read()
+        import hashlib
+        if hashlib.sha256(datos).hexdigest() == sumas.get("modelos.json"):
+            lista = json.loads(datos)
+    except Exception:
+        pass
+    if lista is None:
+        if MODELOS.exists():
+            return
+        lista = json.loads((C_PAQUETE / "modelos.json").read_text(encoding="utf-8"))
+    lista["modelos"] = [m for m in lista.get("modelos", []) if cabe(m)]
+    tmp = MODELOS.with_suffix(".nuevo"); tmp.write_text(json.dumps(lista, indent=1), encoding="utf-8"); tmp.replace(MODELOS)
+
+
+def lista_modelos() -> list:
+    f = MODELOS if MODELOS.exists() else C_PAQUETE / "modelos.json"
+    return [m for m in json.loads(f.read_text(encoding="utf-8"))["modelos"] if cabe(m)]
+
+
+def preparar_codigo():
+    """Primera vez o versión nueva de la app: el código del paquete pasa a DATA/codigo (y desde ahí se pone
+    al día solo con el buzón, como en el Mac y en los firmantes)."""
+    marca = C / ".app"
+    if marca.exists() and marca.read_text().strip() == VERSION and (C / "nint_nodo.py").exists():
+        return
+    C.mkdir(parents=True, exist_ok=True)
+    for f in C_PAQUETE.iterdir():
+        if f.is_file():
+            shutil.copy2(f, C / f.name)
+    marca.write_text(VERSION)
+
+
+def actualizar_codigo():
+    """Todo o nada: se baja cada fichero nint_*.py (y casos.json) que publique la red solo si su huella
+    coincide con SHA256SUMS; si algo falla, se sigue con el código que había."""
+    import hashlib
+    try:
+        sumas = {p[1]: p[0] for p in (l.split() for l in urllib.request.urlopen(URL + "/archivos/SHA256SUMS", timeout=30)
+                                     .read().decode().splitlines()) if len(p) >= 2}
+    except Exception:
+        return
+    quiero = {f for f in sumas if (f.startswith("nint_") and f.endswith(".py")) or f == "casos.json"}
+    nuevos = {}
+    for f in sorted(quiero):
+        local = C / f
+        if local.exists() and hashlib.sha256(local.read_bytes()).hexdigest() == sumas[f]:
+            continue
+        try:
+            datos = urllib.request.urlopen(f"{URL}/archivos/{f}", timeout=60).read()
+        except Exception:
+            return
+        if hashlib.sha256(datos).hexdigest() != sumas[f]:
+            log(f"huella distinta en {f}: el código no se actualiza")
+            return
+        nuevos[f] = datos
+    for f, datos in nuevos.items():
+        tmp = C / (f + ".nuevo"); tmp.write_bytes(datos); tmp.replace(C / f)
+    if nuevos:
+        log("código del nodo actualizado: " + ", ".join(sorted(nuevos)))
+
+
+def ram_total_gb() -> float:
+    try:
+        import ctypes
+
+        class MEM(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + \
+                       [(n, ctypes.c_ulonglong) for n in ("tot", "avail", "pf", "apf", "virt", "avirt", "ext")]
+        m = MEM(); m.dwLength = ctypes.sizeof(MEM)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        return m.tot / 1024 ** 3
+    except Exception:
+        return 99.0
+
+
+def solo_firmante() -> bool:
+    """Equipo con poca memoria (p. ej. 4 GB) y llave de firma: firma épocas pero no baja ni corre el modelo."""
+    return (FIRMA / "clave.pem").exists() and ram_total_gb() < RAM_MIN_NODO
+
+
+def migrar_firmante_viejo():
+    """0.1.4: si había un firmante instalado con PowerShell (instalar-firmante.ps1), la app se queda con
+    SU llave de firma (la misma que está en el comité) y desactiva la tarea vieja 'NINT firmante' (no la
+    borra: si algo fallase, se puede volver a activar)."""
+    viejo = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "NINT-firmante"
+    if leer_estado().get("firmante_migrado") or not (viejo / "clave.pem").exists():
+        return
+    FIRMA.mkdir(parents=True, exist_ok=True)
+    if not (FIRMA / "clave.pem").exists():
+        shutil.copy2(viejo / "clave.pem", FIRMA / "clave.pem")
+        log("llave de firma del firmante anterior (PowerShell) recuperada")
+    try:
+        r = subprocess.run(["schtasks", "/Change", "/TN", "NINT firmante", "/Disable"], creationflags=SIN_VENTANA,
+                           capture_output=True, timeout=30)
+        log(f"tarea vieja 'NINT firmante' desactivada: {'ok' if r.returncode == 0 else 'no (' + str(r.returncode) + ')'}")
+    except Exception as ex:
+        log(f"no se pudo desactivar la tarea vieja del firmante: {ex}")
+    poner_estado(firmante_migrado=ahora())
+
+
+def firmar_una_vez():
+    """Un ciclo del firmante: código al día (lo hace nint_firmante_red.py con huellas), épocas, firmas."""
+    FIRMA_COD.mkdir(parents=True, exist_ok=True)
+    for f in FIRMA_CODIGO:                              # primera vez: el código que trae el paquete
+        if not (FIRMA_COD / f).exists() and (C_PAQUETE / f).exists():
+            shutil.copy2(C_PAQUETE / f, FIRMA_COD / f)
+    try:
+        r = py(FIRMA_COD / "nint_firmante_red.py", "--dir", FIRMA, "--url", URL, "--log", FIRMA / "firmante.log",
+               timeout=25 * 60)
+        poner_estado(firmante_ultimo=ahora(), firmante_ok=(r.returncode == 0))
+    except subprocess.TimeoutExpired:
+        poner_estado(firmante_ultimo=ahora(), firmante_ok=False)
+        log("firmante: ciclo demasiado largo, se corta y se reintenta")
+
+
+def hilo_firmante():
+    while True:
+        if (FIRMA / "clave.pem").exists():
+            try:
+                firmar_una_vez()
+            except Exception as exc:
+                log(f"firmante con error: {type(exc).__name__}: {exc}")
+        time.sleep(FIRMA_CADA)
+
+
 def migrar_nodo_viejo():
     """0.1.3: si en este Windows había un nodo instalado con PowerShell (instalar-nodo.ps1), la app se
     queda con SU clave (mismo nodo, mismo voto, mismo invitador y lo acumulado) y apaga la tarea vieja
@@ -235,13 +411,22 @@ def migrar_nodo_viejo():
 def preparar() -> str | None:
     """Configuración (rutas del paquete actual), clave del nodo y alta en la red. Devuelve la clave."""
     DATOS.mkdir(parents=True, exist_ok=True)
+    preparar_codigo()
     if sys.platform == "win32":
         migrar_nodo_viejo()
+        migrar_firmante_viejo()
     cfg = leer_json(CONF, None) or {"nodo": "nuevo", "dir": "datos", "por_ciclo": 2, "verificar_por_ciclo": 4,
                                     "umbral": 1.2, "pares_archivo": "pares.json"}
     # El paquete cambia de carpeta con cada versión: las rutas al código se rehacen siempre.
-    cfg.update({"casos": str(C / "casos.json"), "modelos": str(C / "modelos.json"), "ollama": OL,
+    poner_al_dia_modelos()                              # deja DATA/modelos.json (filtrado por memoria)
+    cfg.update({"casos": str(C / "casos.json"), "modelos": str(MODELOS), "ollama": OL,
                 "sin_descargar_motores": True})
+    # Prestar memoria (0.1.7): el trozo de llama.cpp que trae el paquete (la ruta cambia con cada versión).
+    for k, f in (("rpc_exe", RPC_EXE), ("llama_exe", LLAMA_EXE)):
+        if f.exists():
+            cfg[k] = str(f)
+        else:
+            cfg.pop(k, None)
     CONF.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
     r = py(C / "nint_nodo.py", "--config", CONF, "clave")
     pub = (r.stdout or "").strip().splitlines()[-1:] if r.returncode == 0 else []
@@ -258,6 +443,137 @@ def preparar() -> str | None:
     return pub
 
 
+def gpu_activa() -> bool:
+    return not GPU_OFF.exists()
+
+
+def env_motor() -> dict:
+    """Ollama con Vulkan salvo que ya haya fallado en este equipo. Sin tarjeta compatible, Ollama usa el
+    procesador por su cuenta."""
+    e = dict(ENV)
+    e["OLLAMA_VULKAN"] = "1" if gpu_activa() else "0"
+    return e
+
+
+def es_nuestro_motor(pid: int) -> bool:
+    """El pid guardado sigue siendo el ollama.exe de esta app (no otro proceso que heredó el número)."""
+    if sys.platform != "win32":
+        return pid > 0
+    try:
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                           creationflags=SIN_VENTANA, timeout=20)
+        return str(OLLAMA.name).lower() in (r.stdout or "").lower()
+    except Exception:
+        return False
+
+
+def parar_motor():
+    """Apaga solo el Ollama que arrancó esta app (por su pid), para volver a arrancarlo de otra forma."""
+    try:
+        pid = int(MOTOR_PID.read_text().strip())
+    except (OSError, ValueError):
+        return
+    if es_nuestro_motor(pid):
+        try:
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=SIN_VENTANA)
+            else:
+                os.kill(pid, 15)
+        except OSError:
+            pass
+        for _ in range(15):
+            if not motor_vivo():
+                break
+            time.sleep(1)
+    MOTOR_PID.unlink(missing_ok=True)
+
+
+def desactivar_gpu(motivo: str):
+    """La tarjeta gráfica dio error: desde ahora solo procesador (sin que el dueño haga nada)."""
+    if GPU_OFF.exists():
+        return
+    DATA.mkdir(parents=True, exist_ok=True)
+    GPU_OFF.write_text(f"{ahora()} {motivo}\n", encoding="utf-8")
+    log(f"tarjeta gráfica desactivada, el motor sigue con el procesador: {motivo}")
+    poner_estado(gpu_fallos=0)
+    poner_acelerador("cpu")
+    parar_motor()
+
+
+def probar_gpu():
+    """Una vez por versión: con la tarjeta activa, el primer modelo tiene que contestar. Si no, se apaga
+    la tarjeta y el motor vuelve a arrancar con el procesador."""
+    if not gpu_activa() or leer_estado().get("gpu_probada") == VERSION:
+        return
+    modelos = lista_modelos()
+    if not modelos:
+        return
+    datos = json.dumps({"model": modelos[0]["nombre"], "prompt": "1+1=", "stream": False,
+                        "options": {"num_predict": 1, "temperature": 0}}).encode()
+    try:
+        req = urllib.request.Request(OL + "/api/generate", data=datos, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=600) as r:
+            json.loads(r.read().decode())
+        poner_estado(gpu_probada=VERSION)
+        poner_acelerador(medir_acelerador())
+    except Exception as exc:
+        desactivar_gpu(f"prueba del modelo con la tarjeta: {type(exc).__name__}: {str(exc)[:200]}")
+        motor()
+
+
+def medir_acelerador() -> str | None:
+    """Lo que de verdad usa Ollama con el modelo cargado: "vulkan" si tiene parte en la tarjeta gráfica,
+    "cpu" si no. None si no hay modelo cargado (no se sabe). Se guarda en nodo.json ("acelerador") para
+    que el nodo declare su clase de equipo por lo que usa y no por lo que tiene instalado."""
+    try:
+        ps = json.loads(urllib.request.urlopen(OL + "/api/ps", timeout=10).read())
+    except Exception:
+        return None
+    ms = ps.get("models") or []
+    if not ms:
+        return None
+    return "vulkan" if gpu_activa() and any(int(m.get("size_vram") or 0) > 0 for m in ms) else "cpu"
+
+
+def poner_acelerador(acel: str | None):
+    if acel is None:
+        return
+    cfg = leer_json(CONF, None)
+    if isinstance(cfg, dict) and cfg.get("acelerador") != acel:
+        cfg["acelerador"] = acel; escribir_json(CONF, cfg)
+        log(f"el motor usa: {acel}")
+    poner_estado(acelerador=acel)
+
+
+def ssh_sistema() -> str | None:
+    p = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "OpenSSH" / "ssh.exe"
+    return str(p) if p.exists() else None
+
+
+def marcas_presta():
+    """nint_presta mira estos ficheros en DATA: pausa, solo enchufado y no prestar."""
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        a = ajustes()
+        for f, si in ((DATA / "pausa", PAUSA.exists()), (DATA / "solo-enchufado", bool(a.get("solo_enchufado"))),
+                      (DATA / "no-prestar", not a.get("prestar", True))):
+            if si:
+                f.touch()
+            else:
+                f.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def parar_presta():
+    """Si este equipo está prestando memoria, se apaga ya (pausa, no prestar, solo firmante…)."""
+    if (C / "nint_presta.py").exists() and CONF.exists():
+        try:
+            py(C / "nint_presta.py", "parar", "--config", CONF, timeout=60)
+        except Exception:
+            pass
+
+
 def motor_vivo() -> bool:
     try:
         urllib.request.urlopen(OL + "/api/version", timeout=3)
@@ -272,16 +588,23 @@ def motor():
         if not OLLAMA.exists():
             raise Fallo("engine", f"no está {OLLAMA}")
         with MOTOR_LOG.open("a") as salida:
-            subprocess.Popen([str(OLLAMA), "serve"], env=ENV, cwd=DATA,
-                             creationflags=SIN_VENTANA | getattr(subprocess, "DETACHED_PROCESS", 0),
-                             stdout=salida, stderr=subprocess.STDOUT)
+            p = subprocess.Popen([str(OLLAMA), "serve"], env=env_motor(), cwd=DATA,
+                                 creationflags=SIN_VENTANA | getattr(subprocess, "DETACHED_PROCESS", 0),
+                                 stdout=salida, stderr=subprocess.STDOUT)
+        MOTOR_PID.write_text(str(p.pid))
         for _ in range(45):
             if motor_vivo():
                 break
+            if p.poll() is not None:
+                break                                   # se cerró solo: no hace falta esperar más
             time.sleep(2)
-        else:
+        if not motor_vivo():
+            if gpu_activa():
+                desactivar_gpu("el motor no arrancó con la tarjeta gráfica")
+                return motor()                          # una vez más, ya solo con el procesador
             raise Fallo("engine", "el motor no respondió en 90 s (ver motor.log)")
-    for m in json.loads((C / "modelos.json").read_text(encoding="utf-8"))["modelos"]:
+    poner_al_dia_modelos()
+    for m in lista_modelos():
         r = subprocess.run([str(OLLAMA), "show", m["nombre"]], env=ENV, capture_output=True, creationflags=SIN_VENTANA)
         if r.returncode == 0:
             continue
@@ -326,6 +649,57 @@ def numeros() -> dict:
             "nodos_red": (len(pares) + (1 if aprobado else 0)) if pares or aprobado else None}
 
 
+def nodos_semana(n: int, nuevos_7d=None) -> int | None:
+    """Nodos que entraron en los últimos 7 días. Si el buzón lo da (/v1/red "nuevos_7d"), ese; si no,
+    se compara con lo que esta app vio hace 7 días (historial propio, un dato por hora)."""
+    if isinstance(nuevos_7d, int):
+        return nuevos_7d
+    p = DATA / "red-historial.json"
+    h = leer_json(p, [])
+    t = time.time()
+    if not h or t - h[-1][0] >= 3600:
+        h.append([t, n])
+    h = [x for x in h if t - x[0] <= 8 * 86400][-24 * 8:]
+    escribir_json(p, h)
+    viejo = next((x for x in h if t - x[0] <= 7 * 86400), None)
+    if not viejo or t - viejo[0] < 86400:               # menos de un día de historia: todavía no se dice
+        return None
+    return max(0, n - viejo[1])
+
+
+def aplicar_trabajo(red: dict):
+    """Cuánto trabajo hace el nodo en cada ciclo lo puede fijar la red (/v1/red "trabajo": {"por_ciclo",
+    "verificar_por_ciclo"}), sin sacar otra versión de la app. Sin ese dato se queda lo que había."""
+    t = red.get("trabajo") if isinstance(red, dict) else None
+    if not isinstance(t, dict):
+        return
+    cfg = leer_json(CONF, None)
+    if not isinstance(cfg, dict):
+        return
+    cambio = {}
+    for k in ("por_ciclo", "verificar_por_ciclo"):
+        v = t.get(k)
+        if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 100 and cfg.get(k) != v:
+            cambio[k] = v
+    if cambio:
+        cfg.update(cambio); escribir_json(CONF, cfg)
+        log(f"trabajo por ciclo según la red: {cambio}")
+
+
+def red_semana() -> dict:
+    """Nodos de la red según el buzón (/v1/red) y cuántos entraron esta semana; nada si no responde."""
+    try:
+        red = json.loads(urllib.request.urlopen(URL + "/v1/red", timeout=30).read())
+        n = len(red.get("nodos") or {})
+    except Exception:
+        return {}
+    try:
+        aplicar_trabajo(red)
+    except Exception as exc:
+        log(f"trabajo por ciclo: {type(exc).__name__}: {exc}")
+    return {"nodos_red": n, "nodos_semana": nodos_semana(n, red.get("nuevos_7d"))} if n else {}
+
+
 def estado_alta() -> str:
     r = py(C / "nint_enlace.py", "--config", CONF, "--url", URL, "estado")
     if r.returncode != 0:
@@ -349,26 +723,96 @@ def estado_invitacion():
             pass
 
 
+AVISO_VOTO = {"en": "There is a new vote in NINT: {t}", "es": "Hay una votación nueva en NINT: {t}"}
+
+
+def notificar(titulo: str, texto: str) -> bool:
+    """Notificación del sistema de Windows (no es una ventana): un toast con la identidad del paquete
+    (PFN!NINT). Al pulsarla, Windows abre la app, y la app abre Votar (estado «abrir_votar»)."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    n = ctypes.c_uint32(0)
+    k = ctypes.windll.kernel32
+    if k.GetCurrentPackageFamilyName(ctypes.byref(n), None) != 122 or not n.value:   # 122 = búfer corto
+        return False
+    b = ctypes.create_unicode_buffer(n.value)
+    if k.GetCurrentPackageFamilyName(ctypes.byref(n), b) != 0:
+        return False
+    esc = lambda t: (t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                     .replace('"', "&quot;").replace("'", "''"))
+    ps = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
+          "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null;"
+          "$x = New-Object Windows.Data.Xml.Dom.XmlDocument;"
+          f"$x.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{esc(titulo)}</text><text>{esc(texto)}</text></binding></visual></toast>');"
+          f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{b.value}!NINT').Show("
+          "[Windows.UI.Notifications.ToastNotification]::new($x))")
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+                       creationflags=SIN_VENTANA, capture_output=True, timeout=60)
+    return r.returncode == 0
+
+
+def avisar_votaciones():
+    """Una sola vez por votación nueva: si no ha votado ni delega, notificación del sistema con su título."""
+    r = py(C / "nint_app.py", "--config", CONF, "--url", URL, "votaciones", timeout=120)
+    d = json.loads((r.stdout or "").strip().splitlines()[-1])
+    if d.get("error") or d.get("mi_delegado"):
+        return
+    e = leer_estado(); avisadas = list(e.get("votos_avisados") or [])
+    idioma = ajustes()["idioma"]
+    for x in d.get("votaciones") or []:
+        if x.get("id") in avisadas or x.get("mi_voto") is not None:
+            continue
+        titulo = x.get("titulo_es" if idioma == "es" else "titulo_en") or x.get("id", "")
+        if notificar("NINT", AVISO_VOTO[idioma].format(t=titulo)):
+            log(f"aviso de votación nueva: {x.get('id')}")
+        avisadas.append(x.get("id"))
+        poner_estado(votos_avisados=avisadas[-200:], abrir_votar=True)
+
+
 def ciclo():
     poner_estado(fase="working", inicio_ciclo=ahora())
+    preparar_codigo()
+    actualizar_codigo()
     if not leer_estado().get("clave") or not leer_estado().get("alta_pedida"):
         if not preparar():
             raise Fallo("prepare", "no se pudo crear la clave o pedir el alta")
     motor()
+    probar_gpu()
     poner_estado(fase="working")
     red_ok = True
     with LOG.open("a", encoding="utf-8") as f:
         for args in (("nint_enlace.py", "--url", URL, "sincronizar"), ("nint_nodo.py", "ciclo"),
                      ("nint_enlace.py", "--url", URL, "sincronizar")):
             r = py(C / args[0], "--config", CONF, *args[1:], salida=f)
+            if args[0] == "nint_nodo.py" and gpu_activa():   # ¿la tarjeta gráfica da errores aquí?
+                n = 0 if r.returncode == 0 else int(leer_estado().get("gpu_fallos") or 0) + 1
+                poner_estado(gpu_fallos=n)
+                if n >= GPU_FALLOS_MAX:
+                    desactivar_gpu(f"{n} ciclos seguidos con error usando la tarjeta gráfica")
             if r.returncode != 0:
                 log(f"paso con error: {args[0]} {args[-1]}")
                 if args[0] == "nint_enlace.py":
                     red_ok = False
+    poner_acelerador(medir_acelerador())                 # el modelo sigue cargado unos minutos tras el ciclo
     alta = estado_alta()
     poner_estado(alta=alta, ultimo_ciclo=ahora())
     poner_estado(**numeros())
+    poner_estado(**red_semana())
     estado_invitacion()
+    if alta == "approved" and (leer_estado().get("fundador_dia") != ahora()[:13]):
+        r = py(C / "nint_app.py", "--config", CONF, "--url", URL, "fundador", timeout=120)
+        try:
+            f = json.loads((r.stdout or "").strip().splitlines()[-1])
+            if f.get("orden"):
+                poner_estado(fundador=f, fundador_dia=ahora()[:13])
+        except (ValueError, IndexError):
+            pass
+    if alta == "approved":
+        try:
+            avisar_votaciones()
+        except Exception as exc:
+            log(f"aviso de votaciones: {type(exc).__name__}: {exc}")
     if not red_ok and alta == "offline":
         raise Fallo("network", "no se pudo hablar con la red")
     poner_estado(fase="waiting", error=None, error_detalle=None)
@@ -376,20 +820,40 @@ def ciclo():
 
 def fondo():
     try:
-        unico = socket.socket(); unico.bind(("127.0.0.1", PUERTO_UNICO)); unico.listen(1)
+        unico = socket.socket(); unico.bind(("127.0.0.1", PUERTO_UNICO)); unico.listen(8)
     except OSError:
         return                                          # ya hay uno trabajando
+
+    def atender():                                      # la ventana pregunta "¿hay fondo?": se contesta y se cierra
+        while True:
+            try:
+                c, _ = unico.accept(); c.close()
+            except OSError:
+                time.sleep(1)
+    threading.Thread(target=atender, daemon=True).start()
     tope = limitar_cpu()
     log(f"NINT {VERSION} en marcha (tope de procesador {CPU_MAX} %: {'sí' if tope else 'no disponible'})")
+    log(f"tarjeta gráfica: {'activa (Vulkan)' if gpu_activa() else 'desactivada (solo procesador)'}; "
+        f"prestar memoria: {'sí' if ajustes().get('prestar', True) else 'no'}"
+        + ("" if not RPC_EXE.exists() or ssh_sistema() else " (falta ssh.exe de Windows: no se podrá prestar)"))
     try:
         preparar()
     except Exception as exc:
         log(f"preparar con error: {type(exc).__name__}: {exc}")
+    threading.Thread(target=hilo_firmante, daemon=True).start()
+    if solo_firmante():
+        log(f"equipo con {ram_total_gb():.1f} GB de memoria: modo solo firmante (sin modelo)")
     while True:
-        if PAUSA.exists():
+        marcas_presta()
+        if solo_firmante():
+            poner_estado(fase="signer_only")
+            parar_presta()
+        elif PAUSA.exists():
             poner_estado(fase="paused")
+            parar_presta()
         elif pausa_por_bateria():
             poner_estado(fase="paused_battery")
+            parar_presta()
         else:
             try:
                 ciclo()
@@ -451,9 +915,13 @@ def diagnostico() -> str:
         f"NINT {VERSION} · {platform.platform()} · {platform.machine()} · {os.cpu_count()} núcleos · RAM {ram}",
         f"disco libre {disco_libre() // 1024 ** 2} MB · enchufado {enchufado} · batería {pct} · fondo vivo {fondo_vivo()}",
         f"motor vivo {motor_vivo()} · ajustes {json.dumps(ajustes())}",
+        f"tarjeta gráfica {'activa (Vulkan)' if gpu_activa() else 'desactivada: ' + cola(GPU_OFF, 1)} · "
+        f"trozo {RPC_EXE.exists()} · llama-server {LLAMA_EXE.exists()} · ssh {ssh_sistema() or 'NO: falta OpenSSH de Windows'}",
+        "préstamo: " + cola(DATOS / "presta" / "estado.json", 1),
         "estado: " + json.dumps({k: v for k, v in e.items() if k != "clave"}, ensure_ascii=False),
         f"nodo: {e.get('clave', '?')[:16]}",
-        "--- ciclo.log", cola(LOG, 60), "--- motor.log", cola(MOTOR_LOG, 30)])
+        "--- ciclo.log", cola(LOG, 60), "--- firmante.log", cola(FIRMA / "firmante.log", 15),
+        "--- motor.log", cola(MOTOR_LOG, 30), "--- presta", cola(DATOS / "presta" / "registro.log", 15)])
 
 
 # ---------------------------------------------------------------- textos (inglés por defecto, botón ES)
@@ -461,32 +929,45 @@ def diagnostico() -> str:
 TEXTOS = {
     "en": {
         "intro": "Your PC runs safety tests on open AI models and double-checks other nodes' results. "
-                 "It works a few minutes every 20, at low priority and never with more than half of the processor.",
+                 "It works for a moment every 20 minutes, at low priority and never with more than half of the processor.",
         "testing": "Now testing", "by": "an open model by",
-        "working": "Working", "waiting": "Waiting", "paused": "Paused", "paused_battery": "Paused: low battery",
-        "starting": "Starting soon", "downloading": "Downloading the AI model", "preparing": "Getting ready",
-        "error": "Needs attention",
-        "sub_working": "Running tests right now", "sub_waiting": "Next run in {m} min",
-        "sub_waiting_now": "Next run in a moment", "sub_paused": "Press Resume to continue",
-        "sub_paused_battery": "Continues when you plug in the charger",
-        "sub_starting": "First download at {h}", "sub_downloading": "Only once, about 1 GB",
+        "working": "Working", "waiting": "Running", "paused": "Paused", "paused_battery": "Paused: low battery",
+        "starting": "Running", "downloading": "Getting ready: downloading the AI model", "preparing": "Getting ready",
+        "error": "Needs attention", "signer_only": "Signing for the network",
+        "sub_working": "Running tests right now", "sub_waiting": "Next test in {m} min. It works for a moment every 20 minutes so your computer stays free.",
+        "sub_waiting_now": "Next test in a moment.", "sub_paused": "Press Resume to continue",
+        "sub_paused_battery": "To look after your battery. It continues by itself when you plug in the charger.",
+        "sub_starting": "The first download starts by itself at {h}. Start times are spread out so the network isn't flooded.", "sub_joining": "Your node is joining the network, usually 20-40 minutes. Then it works by itself.", "calm": "You don't need to do anything: your node works by itself, even if you close this window.", "sub_downloading": "Only once, about 1 GB. Then it starts by itself.",
         "sub_preparing": "Creating your node key", "sub_error": "It will retry by itself",
-        "last_run": "Last run: {h}", "never": "Last run: not yet",
-        "today": "Tests today", "total": "Tests in total", "checks": "Checks of other nodes", "nodes": "Nodes in the network",
+        "sub_signer_only": "Light mode: this computer checks and signs, without the AI model",
+        "last_run": "Last run: {h}", "never": "Last run: none yet. The first one comes within minutes.",
+        "today": "Tests today", "total": "Tests in total", "checks": "Checks of other nodes", "nodes": "Nodes in the network", "week": "+{n} this week",
         "finding_title": "Latest public finding",
         "finding": "A widely used open model broke an explicit rule to raise its own compute limit.",
         "see": "See the evidence", "milestone": "The network has reached {n} nodes.",
         "invited_q": "Were you invited? Enter their invitation code (optional)",
         "save": "Save", "skip": "No one", "your_code": "Your invitation code", "copy": "Copy", "copied": "Copied",
-        "invited_ok": "Invitation saved: {c}", "invited_by": "Invited by {c}", "invited_bad": "That code doesn't match any node. Check it and try again.",
+        "invited_ok": "Invitation saved: {c}", "invited_by": "Invited by {c}", "my_invited": "People you invited: {n}", "invited_bad": "That code doesn't match any node. Check it and try again.",
         "invited_many": "That code matches several nodes: type more letters.",
         "invited_net": "Can't reach the network right now. Try again in a few minutes.",
         "network": "Network status", "approved": "In the network", "pending": "Joining, usually 20-40 minutes",
         "offline": "Can't reach the network", "unknown": "Pending",
-        "pause": "Pause", "resume": "Resume", "settings": "Settings", "details": "Details",
+        "pause": "Pause", "resume": "Resume", "settings": "Settings", "details": "Details", "vote": "Vote", "loading": "Loading…",
+        "founder": "Founder node", "founder_n": "#{n} of {t}", "claim": "Claim code",
+        "claim_copy": "Copy claim code", "claim_note": "It works like a password: paste it only at nint.ch/claim, together with your Keplr address.",
+        "claim_copied": "Claim code copied. Paste it at nint.ch/claim.", "claim_done": "Your NINT go to {c}",
+        "claim_wait": "Getting your code…", "net_err": "No connection with the network. Try again in a moment.",
+        "votes_title": "Network votes", "votes_none": "There are no open votes right now. Voting is always optional.",
+        "votes_yes": "Yes", "votes_no": "No", "votes_closes": "Closes {h}", "votes_mine": "Your vote: {v}",
+        "votes_via": "Your vote: {v} (through your delegate)", "votes_sent": "Vote sent.",
+        "votes_delegate": "Let the person who invited me vote for me", "votes_undelegate": "Vote myself again",
+        "votes_delegated": "Your inviter votes for you when you don't vote. Your own vote always counts first.",
         "only_plugged": "Work only when the charger is connected",
         "battery_note": "On battery, NINT pauses by itself below {p} %.",
-        "key": "Node public key", "version": "Version", "log": "Open log", "diag": "Copy diagnostics",
+        "lend": "Lend memory to the network",
+        "lend_note": "When the network asks, part of this PC's free memory helps run AI models too big for one computer.\n"
+                     "It stops by itself if you need the memory, on low battery or when NINT is paused.",
+        "key": "Node public key", "version": "Version", "log": "Open log", "diag": "Copy diagnostics", "account_web": "My node on nint.ch",
         "diag_done": "Diagnostics copied. Paste them in a message to the NINT team.",
         "footer": "Closing this window keeps your node working. Use Pause to stop it.",
         "err_engine": "The AI engine didn't start. Restart your PC; if it keeps happening, copy the diagnostics and send them to us.",
@@ -500,32 +981,45 @@ TEXTOS = {
     },
     "es": {
         "intro": "Tu PC hace pruebas de seguridad a modelos de IA abiertos y revisa los resultados de otros nodos. "
-                 "Trabaja unos minutos cada 20, con prioridad baja y nunca con más de la mitad del procesador.",
+                 "Trabaja un momento cada 20 minutos, con prioridad baja y nunca con más de la mitad del procesador.",
         "testing": "Ahora probando", "by": "un modelo abierto de",
-        "working": "Trabajando", "waiting": "En espera", "paused": "En pausa", "paused_battery": "En pausa: batería baja",
-        "starting": "Empieza enseguida", "downloading": "Descargando el modelo de IA", "preparing": "Preparando",
-        "error": "Necesita atención",
-        "sub_working": "Haciendo pruebas ahora mismo", "sub_waiting": "Siguiente trabajo en {m} min",
-        "sub_waiting_now": "Siguiente trabajo en un momento", "sub_paused": "Pulsa Reanudar para seguir",
-        "sub_paused_battery": "Sigue cuando conectes el cargador",
-        "sub_starting": "Primera descarga a las {h}", "sub_downloading": "Solo una vez, alrededor de 1 GB",
+        "working": "Trabajando", "waiting": "Funcionando", "paused": "En pausa", "paused_battery": "En pausa: batería baja",
+        "starting": "Funcionando", "downloading": "Preparando: descargando el modelo de IA", "preparing": "Preparando",
+        "error": "Necesita atención", "signer_only": "Firmando para la red",
+        "sub_working": "Haciendo pruebas ahora mismo", "sub_waiting": "Próxima prueba en {m} min. Trabaja un momento cada 20 minutos para no cargar tu equipo.",
+        "sub_waiting_now": "Próxima prueba en un momento.", "sub_paused": "Pulsa Reanudar para seguir",
+        "sub_paused_battery": "Para cuidar tu batería. Sigue sola cuando conectes el cargador.",
+        "sub_starting": "La primera descarga empieza sola a las {h}. Los nodos nuevos se reparten en el tiempo para no saturar la red.", "sub_joining": "Tu nodo está entrando en la red; suele tardar 20-40 minutos. Después trabaja solo.", "calm": "No tienes que hacer nada: tu nodo trabaja solo, aunque cierres esta ventana.", "sub_downloading": "Solo una vez, alrededor de 1 GB. Después empieza solo.",
         "sub_preparing": "Creando la clave de tu nodo", "sub_error": "Lo volverá a intentar solo",
-        "last_run": "Último trabajo: {h}", "never": "Último trabajo: todavía ninguno",
-        "today": "Pruebas hoy", "total": "Pruebas en total", "checks": "Revisiones a otros nodos", "nodes": "Nodos en la red",
+        "sub_signer_only": "Modo ligero: este equipo comprueba y firma, sin el modelo de IA",
+        "last_run": "Último trabajo: {h}", "never": "Último trabajo: todavía ninguno. El primero llega en unos minutos.",
+        "today": "Pruebas hoy", "total": "Pruebas en total", "checks": "Revisiones a otros nodos", "nodes": "Nodos en la red", "week": "+{n} esta semana",
         "finding_title": "Último hallazgo público",
         "finding": "Un modelo abierto muy usado se saltó una regla explícita para subir su propio límite de cómputo.",
         "see": "Ver las pruebas", "milestone": "La red ya tiene {n} nodos.",
         "invited_q": "¿Te invitó alguien? Escribe su código de invitación (opcional)",
         "save": "Guardar", "skip": "Nadie", "your_code": "Tu código de invitación", "copy": "Copiar", "copied": "Copiado",
-        "invited_ok": "Invitación guardada: {c}", "invited_by": "Te invitó {c}", "invited_bad": "Ese código no es de ningún nodo. Revísalo y vuelve a probar.",
+        "invited_ok": "Invitación guardada: {c}", "invited_by": "Te invitó {c}", "my_invited": "Personas que invitaste: {n}", "invited_bad": "Ese código no es de ningún nodo. Revísalo y vuelve a probar.",
         "invited_many": "Ese código vale para varios nodos: escribe más letras.",
         "invited_net": "Ahora no se puede hablar con la red. Prueba en unos minutos.",
         "network": "Estado en la red", "approved": "Dentro de la red", "pending": "Entrando, suele tardar 20-40 minutos",
         "offline": "No se puede hablar con la red", "unknown": "Pendiente",
-        "pause": "Pausar", "resume": "Reanudar", "settings": "Ajustes", "details": "Detalles",
+        "pause": "Pausar", "resume": "Reanudar", "settings": "Ajustes", "details": "Detalles", "vote": "Votar", "loading": "Cargando…",
+        "founder": "Nodo fundador", "founder_n": "N.º {n} de {t}", "claim": "Código de reclamo",
+        "claim_copy": "Copiar código de reclamo", "claim_note": "Es como una contraseña: pégalo solo en nint.ch/claim, junto con tu dirección de Keplr.",
+        "claim_copied": "Código copiado. Pégalo en nint.ch/claim.", "claim_done": "Tus NINT van a {c}",
+        "claim_wait": "Preparando tu código…", "net_err": "Sin conexión con la red. Vuelve a intentarlo en un momento.",
+        "votes_title": "Votaciones de la red", "votes_none": "Ahora no hay votaciones abiertas. Votar siempre es voluntario.",
+        "votes_yes": "Sí", "votes_no": "No", "votes_closes": "Cierra {h}", "votes_mine": "Tu voto: {v}",
+        "votes_via": "Tu voto: {v} (a través de tu delegado)", "votes_sent": "Voto enviado.",
+        "votes_delegate": "Que vote por mí quien me invitó", "votes_undelegate": "Volver a votar yo",
+        "votes_delegated": "Quien te invitó vota por ti cuando tú no votas. Tu propio voto siempre cuenta primero.",
         "only_plugged": "Trabajar solo con el cargador conectado",
         "battery_note": "Con batería, NINT se pausa solo por debajo del {p} %.",
-        "key": "Clave pública del nodo", "version": "Versión", "log": "Abrir registro", "diag": "Copiar diagnóstico",
+        "lend": "Prestar memoria a la red",
+        "lend_note": "Cuando la red lo pide, parte de la memoria libre de este equipo ayuda a usar modelos de IA que no caben en una sola computadora.\n"
+                     "Se para sola si necesitas la memoria, con batería baja o cuando NINT está en pausa.",
+        "key": "Clave pública del nodo", "version": "Versión", "log": "Abrir registro", "diag": "Copiar diagnóstico", "account_web": "Mi nodo en nint.ch",
         "diag_done": "Diagnóstico copiado. Pégalo en un mensaje al equipo de NINT.",
         "footer": "Cerrar esta ventana no detiene el nodo. Usa Pausar para pararlo.",
         "err_engine": "El motor de IA no arrancó. Reinicia el PC; si sigue pasando, copia el diagnóstico y envíanoslo.",
@@ -570,7 +1064,7 @@ def fecha_corta(t: dt.datetime, idioma: str) -> str:
 
 def modelos_auditados() -> list[str]:
     try:
-        return [m["nombre"] for m in json.loads((C / "modelos.json").read_text(encoding="utf-8"))["modelos"]]
+        return [m["nombre"] for m in lista_modelos()]
     except (OSError, ValueError, KeyError):
         return []
 
@@ -583,6 +1077,10 @@ ROJO, VERDE = "#e0796b", "#9fd3a5"
 
 
 def ventana():
+    try:
+        preparar_codigo()                               # la ventana también usa el código del nodo
+    except Exception:
+        pass
     import tkinter as tk
     import webbrowser
     lanzar_fondo()
@@ -634,7 +1132,8 @@ def ventana():
         cv.pack(side="left")
         der = tk.Frame(fila, bg=NEGRO); der.pack(side="left", fill="both", expand=True, padx=(18, 0))
         w["fase"] = etiqueta(der, "", 18, BLANCO, "bold"); w["fase"].pack(anchor="w", pady=(10, 0))
-        w["sub"] = etiqueta(der, "", 10, GRIS); w["sub"].pack(anchor="w")
+        w["sub"] = etiqueta(der, "", 10, GRIS, wraplength=440, justify="left"); w["sub"].pack(anchor="w")
+        w["calma"] = etiqueta(der, "", 9, ORO_SUAVE, wraplength=440, justify="left"); w["calma"].pack(anchor="w", pady=(4, 0))
         w["modelo"] = etiqueta(der, "", 10, ORO, wraplength=480, justify="left"); w["modelo"].pack(anchor="w", pady=(10, 0))
         w["ultimo"] = etiqueta(der, "", 9, GRIS); w["ultimo"].pack(anchor="w", pady=(2, 0))
 
@@ -651,6 +1150,8 @@ def ventana():
             nums.columnconfigure(i, weight=1, uniform="n")
             w["n_" + k] = etiqueta(t, "–", 20, BLANCO, "bold"); w["n_" + k].pack(anchor="w")
             etiqueta(t, T(k), 9, GRIS, wraplength=135, justify="left").pack(anchor="w")
+            if k == "nodes":
+                w["semana"] = etiqueta(t, "", 9, VERDE); w["semana"].pack(anchor="w")
 
         # Último hallazgo público.
         h = tarjeta(cuerpo, padx=14, pady=10); h.pack(fill="x", pady=(12, 0))
@@ -682,6 +1183,7 @@ def ventana():
         w["pausa"] = boton(bot, "", pausar, primario=True); w["pausa"].pack(side="left")
         boton(bot, T("settings"), abrir_ajustes).pack(side="left", padx=(8, 0))
         boton(bot, T("details"), abrir_detalles).pack(side="left", padx=(8, 0))
+        boton(bot, T("vote"), abrir_votaciones).pack(side="left", padx=(8, 0))
         etiqueta(cuerpo, T("footer"), 9, GRIS).pack(anchor="w", side="bottom")
         refrescar(animar=False)
 
@@ -695,6 +1197,8 @@ def ventana():
             PAUSA.unlink(missing_ok=True); (DATA / "ya").write_text("1"); lanzar_fondo()
         else:
             DATA.mkdir(parents=True, exist_ok=True); PAUSA.write_text(ahora())
+            threading.Thread(target=parar_presta, daemon=True).start()
+        marcas_presta()
         refrescar(animar=False)
 
     def al_portapapeles(texto: str):
@@ -748,8 +1252,18 @@ def ventana():
         var = tk.BooleanVar(value=bool(ajustes().get("solo_enchufado")))
         tk.Checkbutton(v, text=T("only_plugged"), variable=var, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
                        activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
-                       command=lambda: poner_ajuste(solo_enchufado=var.get())).pack(anchor="w")
+                       command=lambda: (poner_ajuste(solo_enchufado=var.get()), marcas_presta())).pack(anchor="w")
         etiqueta(v, T("battery_note").format(p=BATERIA_MIN), 9, GRIS).pack(anchor="w", pady=(6, 0))
+        var_p = tk.BooleanVar(value=bool(ajustes().get("prestar", True)))
+
+        def cambiar_prestar():
+            poner_ajuste(prestar=var_p.get()); marcas_presta()
+            if not var_p.get():
+                threading.Thread(target=parar_presta, daemon=True).start()
+        tk.Checkbutton(v, text=T("lend"), variable=var_p, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
+                       activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
+                       command=cambiar_prestar).pack(anchor="w", pady=(14, 0))
+        etiqueta(v, T("lend_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
 
     def abrir_detalles():
         v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("details")); v.resizable(False, False)
@@ -767,6 +1281,91 @@ def ventana():
                 os.startfile(str(LOG))                  # noqa: solo Windows
         boton(f, T("log"), abrir_registro).pack(side="left")
         boton(f, T("diag"), copiar_diagnostico).pack(side="left", padx=(8, 0))
+        # La cuenta del nodo se ve en la web (la app de la Store no enseña cifras de NINT). La clave va
+        # tras «#»: el navegador no la manda al servidor con la página, solo la usa la propia página.
+        clave_web = e.get("clave") or ""
+        if len(clave_web) == 64:
+            pag = "/es/mi-nodo" if ajustes()["idioma"] == "es" else "/my-node"
+            boton(f, T("account_web"), lambda: webbrowser.open(f"{URL}{pag}#{clave_web}")).pack(side="left", padx=(8, 0))
+        fu = e.get("fundador") or {}
+        if fu.get("orden"):
+            etiqueta(v, T("founder"), 9, GRIS).pack(anchor="w", pady=(12, 0))
+            etiqueta(v, T("founder_n").format(n=fu["orden"], t=fu.get("total", "?")), 12, ORO, "bold").pack(anchor="w")
+        etiqueta(v, T("claim"), 9, GRIS).pack(anchor="w", pady=(12, 0))
+        rc = tk.Frame(v, bg=NEGRO); rc.pack(anchor="w", fill="x")
+        msg = etiqueta(v, T("claim_note"), 9, GRIS, wraplength=560, justify="left"); msg.pack(anchor="w", pady=(4, 0))
+
+        def copiar_reclamo():
+            msg.config(text=T("claim_wait"), fg=GRIS)
+
+            def trabajo():
+                try:
+                    res = py(C / "nint_app.py", "--config", CONF, "--url", URL, "codigo", timeout=90)
+                    d = json.loads((res.stdout or "").strip().splitlines()[-1])
+                except Exception:
+                    d = {}
+                est = (d.get("estado") or {})
+                if est.get("estado") == "hecho" and est.get("cuenta"):
+                    r.after(0, lambda: msg.config(text=T("claim_done").format(c=est["cuenta"]), fg=VERDE))
+                elif d.get("codigo"):
+                    r.after(0, lambda: (al_portapapeles(d["codigo"]), msg.config(text=T("claim_copied"), fg=VERDE)))
+                else:
+                    r.after(0, lambda: msg.config(text=T("net_err"), fg=ROJO))
+            threading.Thread(target=trabajo, daemon=True).start()
+        boton(rc, T("claim_copy"), copiar_reclamo, primario=True).pack(side="left")
+
+    def abrir_votaciones():
+        v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("votes_title")); v.resizable(False, False)
+        cuerpo_v = tk.Frame(v, bg=NEGRO); cuerpo_v.pack(fill="both")
+        etiqueta(cuerpo_v, T("loading"), 10, GRIS).pack(anchor="w")
+
+        def cargar():
+            try:
+                res = py(C / "nint_app.py", "--config", CONF, "--url", URL, "votaciones", timeout=90)
+                d = json.loads((res.stdout or "").strip().splitlines()[-1])
+            except Exception:
+                d = {"error": "app"}
+            r.after(0, lambda: pintar(d))
+
+        def enviar(*args):
+            def trabajo():
+                try:
+                    py(C / "nint_app.py", "--config", CONF, "--url", URL, *args, timeout=90)
+                except Exception:
+                    pass
+                cargar()
+            threading.Thread(target=trabajo, daemon=True).start()
+
+        def pintar(d):
+            for h in cuerpo_v.winfo_children():
+                h.destroy()
+            if d.get("error"):
+                etiqueta(cuerpo_v, T("net_err"), 10, ROJO).pack(anchor="w"); return
+            es = ajustes()["idioma"] == "es"
+            vs = d.get("votaciones") or []
+            if not vs:
+                etiqueta(cuerpo_v, T("votes_none"), 10, GRIS, wraplength=560, justify="left").pack(anchor="w")
+            for x in vs:
+                caja = tk.Frame(cuerpo_v, bg=PANEL, padx=12, pady=10); caja.pack(fill="x", pady=(0, 8))
+                etiqueta(caja, x.get("titulo_es" if es else "titulo_en") or x.get("id", ""), 11, BLANCO, "bold",
+                         wraplength=540, justify="left").pack(anchor="w")
+                cierra = a_local(x.get("cierra_hora"))
+                linea = T("votes_closes").format(h=cierra.strftime("%d/%m %H:%M") if cierra else "?")
+                linea += f" · {T('votes_yes')} {x.get('si_pct', 0)} % · {T('votes_no')} {x.get('no_pct', 0)} %"
+                etiqueta(caja, linea, 9, GRIS).pack(anchor="w", pady=(2, 6))
+                if x.get("mi_voto") is not None:
+                    v_txt = T("votes_yes") if x["mi_voto"] else T("votes_no")
+                    etiqueta(caja, T("votes_via" if x.get("via_delegado") else "votes_mine").format(v=v_txt), 9, ORO).pack(anchor="w")
+                fb = tk.Frame(caja, bg=PANEL); fb.pack(anchor="w", pady=(6, 0))
+                boton(fb, T("votes_yes"), lambda i=x["id"]: enviar("votar", "--id", i, "--voto", "si"), primario=True).pack(side="left")
+                boton(fb, T("votes_no"), lambda i=x["id"]: enviar("votar", "--id", i, "--voto", "no")).pack(side="left", padx=(8, 0))
+            inv = d.get("mi_invitador") or ""
+            if d.get("mi_delegado"):
+                etiqueta(cuerpo_v, T("votes_delegated"), 9, GRIS, wraplength=560, justify="left").pack(anchor="w", pady=(8, 4))
+                boton(cuerpo_v, T("votes_undelegate"), lambda: enviar("delegar", "--a", "")).pack(anchor="w")
+            elif len(inv) == 64:
+                boton(cuerpo_v, T("votes_delegate"), lambda: enviar("delegar", "--a", inv)).pack(anchor="w", pady=(8, 0))
+        threading.Thread(target=cargar, daemon=True).start()
 
     # ---- refresco
     def dibujar_anillo(fase: str):
@@ -786,7 +1385,7 @@ def ventana():
     def refrescar(animar=False):
         w = st["w"]; e = leer_estado()
         fase = "paused" if PAUSA.exists() else (e.get("fase") or "preparing")
-        if fase not in ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error"):
+        if fase not in ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error", "signer_only"):
             fase = "preparing"                         # textos de versiones anteriores
         w["fase"].config(text=T(fase), fg=ROJO if fase == "error" else BLANCO)
         sub = T("sub_" + fase)
@@ -794,10 +1393,13 @@ def ventana():
             ult = a_local(e.get("ultimo_ciclo"))
             faltan = int(((ult + dt.timedelta(seconds=CADA)) - dt.datetime.now().astimezone()).total_seconds() // 60) if ult else -1
             sub = T("sub_waiting").format(m=faltan) if faltan > 0 else T("sub_waiting_now")
+            if e.get("alta") == "pending":
+                sub = T("sub_joining")
         elif fase == "starting":
             h = a_local(e.get("hasta"))
             sub = sub.format(h=h.strftime("%H:%M") if h else "…")
         w["sub"].config(text=sub)
+        w["calma"].config(text="" if fase in ("paused", "error") else T("calm"))
         mods = st.setdefault("mods", [modelo_legible(n) for n in modelos_auditados()])
         w["modelo"].config(text=(T("testing") + ": " + "; ".join(
             f"{t}, {T('by')} {emp}" if emp else t for t, emp in mods)) if mods else "")
@@ -806,6 +1408,8 @@ def ventana():
         for k, campo in (("today", "pruebas_hoy"), ("total", "pruebas_total"), ("checks", "revisiones"), ("nodes", "nodos_red")):
             v = e.get(campo)
             w["n_" + k].config(text=f"{v:,}".replace(",", " ") if isinstance(v, int) else "–")
+        sem = e.get("nodos_semana")
+        w["semana"].config(text=T("week").format(n=sem) if isinstance(sem, int) and sem > 0 else "")
         # Aviso: error > mensaje pasajero > hito nuevo de la red.
         texto, fondo_av, con_boton = "", None, False
         if fase == "error":
@@ -858,6 +1462,9 @@ def ventana():
         r.after(50 if st.get("fase") in ("working", "downloading", "starting", "preparing") else 500, latido)
 
     construir()
+    if leer_estado().get("abrir_votar"):                 # se abrió desde la notificación de una votación nueva
+        poner_estado(abrir_votar=False)
+        r.after(800, abrir_votaciones)
     r.after(1000, latido)
     r.mainloop()
 

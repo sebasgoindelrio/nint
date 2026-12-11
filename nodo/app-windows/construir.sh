@@ -6,7 +6,7 @@
 # orden fijo), y su lista de ficheros (MANIFIESTO-APP-WINDOWS.txt) da la huella de la app.
 set -eu
 AQUI="$(cd "$(dirname "$0")" && pwd)"; NODO="$(cd "$AQUI/.." && pwd)"
-B="$1"; URL="${2:?falta la URL del servidor NINT}"
+B="$1"; URL="${2:-https://SERVIDOR-NINT}"
 PY_REL=20261201; PY_V=3.12.16
 PY_SHA=952f83b16f7e8023bac5e1c48dba9e4c1b9a14d63341eb5433c05869093acb97
 OLLAMA_V=v0.40.21; OLLAMA_SHA=fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130

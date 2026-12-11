@@ -31,11 +31,16 @@ if [ "$APP" != "/Applications/NINT.app" ] && [ -z "${NINT_SIN_PROGRAMAR:-}" ] &&
   fi
   exit 0
 fi
+# Ventana (0.4): la misma que en Windows (nint_ventana.py, con tkinter del Python de la app). Si no se
+# puede abrir (p. ej. falta tkinter), se usan los diálogos de siempre.
+VENTANA=""
+[ -z "${NINT_SIN_VENTANAS:-}" ] && [ -f "$R/nint_ventana_mac.py" ] && "$PY" -c "import tkinter" 2>/dev/null && VENTANA=1
 mkdir -p "$DATA/datos" "$DATA/codigo"; chmod 700 "$DATA"
 echo "$APP" > "$DATA/app"; echo "$URL" > "$DATA/url"
 # El código del nodo: el que trae la app, salvo que el buzón ya haya dado uno más nuevo (ciclo.sh).
 [ -f "$DATA/codigo/SHA256SUMS" ] || cp "$R/nodo/"* "$DATA/codigo/"
 C="$DATA/codigo"
+[ -f "$C/nint_app.py" ] || cp "$R/nodo/nint_app.py" "$C/" 2>/dev/null   # instalaciones anteriores a la 0.3
 if [ ! -f "$DATA/nodo.json" ]; then
   cat > "$DATA/nodo.json" <<J
 {"nodo": "nuevo", "dir": "datos", "casos": "codigo/casos.json", "modelos": "codigo/modelos.json",
@@ -52,7 +57,8 @@ P
   NUEVO=1
   # Referido: quien te invitó recibe el 5 % de lo que cobre tu nodo (no se te descuenta nada más).
   # Solo se puede decir ahora, antes del primer cobro, y no se puede cambiar. Lo firma la clave del nodo.
-  if [ -z "${NINT_SIN_ALTA:-}" ] && [ -z "${NINT_SIN_VENTANAS:-}" ]; then
+  # (Con ventana, el código de invitación se pide en la propia ventana.)
+  if [ -z "${NINT_SIN_ALTA:-}" ] && [ -z "${NINT_SIN_VENTANAS:-}" ] && [ -z "$VENTANA" ]; then
     PREG="¿Te invitó alguien a NINT?\n\nEscribe su código de invitación (las primeras 8 letras de la clave de su nodo). Si nadie te invitó, déjalo vacío."
     for _ in 1 2 3; do
       COD="$(osascript -e "set r to display dialog \"$PREG\" default answer \"\" with title \"NINT\" buttons {\"Nadie\", \"Listo\"} default button 2" -e "if button returned of r is \"Nadie\" then return \"\"" -e "text returned of r" 2>/dev/null | tr -cd 'A-Za-z0-9_-')"
@@ -114,6 +120,51 @@ P
     [ "$l" = nodo ] && [ -n "${NINT_DESDE_CICLO:-}" ] && continue
     launchctl bootout "$U/org.nint.$l" 2>/dev/null; launchctl bootstrap "$U" "$LA/org.nint.$l.plist"; done
 fi
+# Votaciones abiertas: elegir una, votar Sí o No; o que vote quien te invitó (tu voto directo cuenta primero).
+votar() {
+  local J L E ID V
+  J="$("$PY" "$C/nint_app.py" --config "$DATA/nodo.json" --url "$URL" votaciones 2>/dev/null | tail -1)"
+  L="$("$PY" - "$J" <<'P' 2>/dev/null
+import json, sys, datetime as dt
+d = json.loads(sys.argv[1])
+if d.get("error"): sys.exit(1)
+lim = lambda t: str(t).replace('"', "'").replace("\\", "/")[:90]
+filas = []
+for x in d.get("votaciones") or []:
+    h = x.get("cierra_hora") or ""
+    try: h = dt.datetime.fromisoformat(h.replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M")
+    except Exception: pass
+    mv = x.get("mi_voto")
+    tu = "" if mv is None else (" · tu voto: " + ("Sí" if mv else "No") + (" (por quien te invitó)" if x.get("via_delegado") else ""))
+    filas.append(f'{x["id"]}|{lim(x.get("titulo_es") or x["id"])} — cierra {h} · Sí {x.get("si_pct",0)} % · No {x.get("no_pct",0)} %{tu}')
+if d.get("mi_delegado"): filas.append("-|Volver a votar yo (quitar la delegación)")
+elif len(d.get("mi_invitador") or "") == 64: filas.append(d["mi_invitador"] + "|Que vote por mí quien me invitó")
+print("\n".join(filas))
+P
+)" || { aviso "No se pudo conectar con la red. Inténtalo de nuevo en unos minutos."; return; }
+  [ -n "$L" ] || { aviso "Ahora no hay ninguna votación abierta. Votar es voluntario."; return; }
+  E="$(printf '%s\n' "$L" | cut -d'|' -f2- | "$PY" -c 'import sys; print(", ".join(chr(34)+l.rstrip("\n")+chr(34) for l in sys.stdin))')"
+  E="$(osascript -e "set r to choose from list {$E} with title \"NINT\" with prompt \"Votaciones abiertas (votar es voluntario)\"" -e 'if r is false then return ""' -e 'item 1 of r' 2>/dev/null)"
+  [ -n "$E" ] || return
+  ID="$(printf '%s\n' "$L" | awk -F'|' -v e="$E" 'substr($0, index($0,"|")+1)==e {print $1; exit}')"
+  case "$E" in
+    "Que vote por mí quien me invitó") "$PY" "$C/nint_app.py" --config "$DATA/nodo.json" --url "$URL" delegar --a "$ID" >/dev/null 2>&1 \
+        && aviso "Hecho: quien te invitó vota por ti cuando tú no votas. Tu propio voto siempre cuenta primero." || aviso "No se pudo guardar. Inténtalo de nuevo en unos minutos."; return ;;
+    "Volver a votar yo"*) "$PY" "$C/nint_app.py" --config "$DATA/nodo.json" --url "$URL" delegar --a "" >/dev/null 2>&1 \
+        && aviso "Hecho: ahora solo cuenta tu propio voto." || aviso "No se pudo guardar. Inténtalo de nuevo en unos minutos."; return ;;
+  esac
+  V="$(osascript -e "button returned of (display dialog \"$E\" with title \"NINT\" buttons {\"Cancelar\", \"No\", \"Sí\"} default button 3)" 2>/dev/null)"
+  case "$V" in Sí) V=si ;; No) V=no ;; *) return ;; esac
+  if "$PY" "$C/nint_app.py" --config "$DATA/nodo.json" --url "$URL" votar --id "$ID" --voto "$V" 2>/dev/null | tail -1 | grep -qv '"error"'; then
+    aviso "Voto guardado. Puedes cambiarlo mientras la votación siga abierta."
+  else aviso "No se pudo guardar el voto. Inténtalo de nuevo en unos minutos."; fi
+}
+# Con ventana: se abre y se queda abierta hasta que la persona la cierre (el nodo sigue en segundo plano).
+# Si la ventana falla al arrancar (sale con error), siguen los diálogos.
+if [ -n "$VENTANA" ]; then
+  "$PY" "$R/nint_ventana_mac.py" 2>> "$DATA/datos/ventana.log" && exit 0
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) la ventana no se pudo abrir: se usan los diálogos" >> "$DATA/datos/ciclo.log"
+fi
 PUB="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave 2>/dev/null)"
 if [ -n "${NUEVO:-}" ]; then
   aviso "Tu nodo NINT está instalado y ya trabaja solo en segundo plano. La primera vez descarga el modelo (unos 1 GB); el alta entra en la red en unos 20 a 40 minutos.\n\nClave pública del nodo:\n$PUB\n\nNo hace falta volver a abrir la app: arranca sola al encender el equipo."
@@ -123,7 +174,8 @@ else
   [ -f "$DATA/pausa" ] && { ESTADO="está en pausa (no trabaja hasta que lo reanudes)"; PB="Reanudar"; }
   EXTRA="Con batería por debajo del 40 % no trabaja y sigue al enchufarlo."
   [ -f "$DATA/solo-enchufado" ] && EXTRA="Ajuste «solo enchufado»: con batería no trabaja."
-  MSG="Tu nodo NINT $ESTADO.\n\nClave pública:\n$PUB\n\nTu código para invitar: ${PUB:0:8}\n\nÚltimo ciclo: ${ULT:-todavía ninguno}\n\n$EXTRA"
+  FUN="$("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print("Nodo fundador n.º %s de %s\\n\\n" % (d["orden"], d.get("total","?")))' "$DATA/fundador.json" 2>/dev/null)"
+  MSG="Tu nodo NINT $ESTADO.\n\n${FUN}Clave pública:\n$PUB\n\nTu código para invitar: ${PUB:0:8}\n\nÚltimo ciclo: ${ULT:-todavía ninguno}\n\n$EXTRA"
   if [ -n "${NINT_SIN_VENTANAS:-}" ]; then echo "$MSG"; exit 0; fi
   B="$(osascript -e "button returned of (display dialog \"$MSG\" with title \"NINT\" buttons {\"Más…\", \"$PB\", \"OK\"} default button 3)" 2>/dev/null)"
   case "$B" in
@@ -132,8 +184,16 @@ else
   esac
   if [ "$B" = "Más…" ]; then
     SE="Trabajar también con batería (por encima del 40 %)"; [ -f "$DATA/solo-enchufado" ] || SE="Trabajar solo enchufado"
-    B="$(osascript -e "set r to choose from list {\"$SE\", \"Desinstalar…\"} with title \"NINT\" with prompt \"Ajustes del nodo\"" -e 'if r is false then return ""' -e 'item 1 of r' 2>/dev/null)"
+    B="$(osascript -e "set r to choose from list {\"Votar…\", \"Copiar código de reclamo\", \"$SE\", \"Desinstalar…\"} with title \"NINT\" with prompt \"Ajustes del nodo\"" -e 'if r is false then return ""' -e 'item 1 of r' 2>/dev/null)"
     case "$B" in
+      "Copiar código de reclamo")
+        J="$("$PY" "$C/nint_app.py" --config "$DATA/nodo.json" --url "$URL" codigo 2>/dev/null | tail -1)"
+        CU="$("$PY" -c 'import json,sys; d=json.loads(sys.argv[1]); e=d.get("estado") or {}; print(e.get("cuenta","") if e.get("estado")=="hecho" else "")' "$J" 2>/dev/null)"
+        CO="$("$PY" -c 'import json,sys; print(json.loads(sys.argv[1]).get("codigo",""))' "$J" 2>/dev/null)"
+        if [ -n "$CU" ]; then aviso "Ya está hecho: tus NINT van a $CU."
+        elif [ -n "$CO" ]; then printf '%s' "$CO" | pbcopy; aviso "Código de reclamo copiado.\n\nEs como una contraseña: pégalo solo en nint.ch/claim, junto con tu dirección de Keplr."
+        else aviso "No se pudo conectar con la red. Inténtalo de nuevo en unos minutos."; fi ;;
+      "Votar…") votar ;;
       "Trabajar solo enchufado") touch "$DATA/solo-enchufado"; aviso "Hecho: NINT solo trabajará con el Mac enchufado." ;;
       "Trabajar también con batería"*) rm -f "$DATA/solo-enchufado"; aviso "Hecho: con batería trabaja si está por encima del 40 %." ;;
     esac

@@ -4,7 +4,7 @@
 Passive nodes on ordinary laptops test open AI models against seven red lines, check each other's work, and record every result in a public, signed chain.
 
 - Website: https://nint.ch
-- Whitepaper: https://nint.ch/whitepaper · DOI [10.5281/zenodo.24956687](https://doi.org/10.5281/zenodo.24956687)
+- Whitepaper: https://nint.ch/whitepaper · DOI [10.5281/zenodo.25103640](https://doi.org/10.5281/zenodo.25103640) (v1.2)
 - Windows app: [Microsoft Store](https://apps.microsoft.com/detail/9PLGFDGQWCTS)
 
 > Open-source node, chain and tests for a public network that audits AI models. NINT is issued only for verified work; it is not sold and carries no promise of value.
@@ -13,8 +13,8 @@ Passive nodes on ordinary laptops test open AI models against seven red lines, c
 
 | Folder | What it does |
 |---|---|
-| `nodo/` | The node: audit engine (Ollama / llama.cpp), AI attacker and test generator, peer verification, committee signer, epoch closing, emission rules, desktop apps (Windows Store, macOS). |
-| `cadena/` | The chain (Go, Cosmos SDK / CometBFT): settlement of signed epochs, bridge loan fund, penalties, referrals (2 levels), treasury and software governance, IBC. |
+| `nodo/` | The node: audit engine (Ollama / llama.cpp), hardware classes (CPU, Apple, NVIDIA, other GPUs via Vulkan), AI attacker and test generator, peer verification by a panel of 3, committee signer, epoch closing, emission rules (paid per verified test, no fixed number per node), lending memory to run large models split across nodes, desktop apps (Windows Store, macOS) and a self-updating Linux installer. |
+| `cadena/` | The chain (Go, Cosmos SDK / CometBFT): settlement of signed epochs, starting deposits from a common fund, withdrawable own deposits, penalties, referrals (2 levels), treasury and software governance, IBC. |
 | `piloto/` | The network's first run: coordinator, signed epochs, quorum and anti-Sybil rules, phone reviewer and independent verifier. |
 | `reproducir/` | Reproducible inference: re-run a case and check tokens and logit hashes on another machine. |
 | `evaluacion/` | Offline evaluation bench: generators, held-out families, adjudicator, tests. |
@@ -30,11 +30,11 @@ Most comments and docs are in Spanish; the website and whitepaper are in English
 ## Running tests
 
 ```sh
-# chain (Go 1.25+)
-cd cadena && CGO_ENABLED=0 go test ./...
-# node
-cd nodo && python3 -m unittest -v test_emision test_sorteo test_generador test_motor test_escalada
-# pilot rules
+# chain (go.mod pins the go1.24.4 toolchain; newer Go releases fail to build the sonic dependency)
+cd cadena && GOTOOLCHAIN=go1.24.4 CGO_ENABLED=0 go test ./...
+# node (needs: pip install cryptography)
+cd nodo && python3 -m unittest -v test_emision test_sorteo test_generador test_generador_ia test_motor test_escalada test_presta test_voto_reclamo
+# first-run rules (folder piloto/)
 cd piloto && python3 -m unittest -v
 ```
 

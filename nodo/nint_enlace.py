@@ -56,6 +56,18 @@ def main():
     ap.add_argument("--solo-bajar", action="store_true", help="no subir nada (nodos que ya entregan sus registros por otra vía)")
     a = ap.parse_args()
     cfg = json.loads(a.config.read_text())
+    if a.orden == "sincronizar":                      # NINT.app 0.1 (Mac): pasa sola a la versión firmada
+        try:
+            import nint_puente_mac
+            nint_puente_mac.lanzar(a.config)
+        except Exception:
+            pass
+        if not a.solo_bajar:                          # prestar memoria / coordinar un modelo partido
+            try:                                      # (nint_presta.py; nunca rompe el ciclo del nodo)
+                import nint_presta
+                nint_presta.revisar(a.config)
+            except BaseException:
+                pass
     global CTX
     pem = a.config.parent / "buzon.pem"
     if a.url.startswith("https://"):

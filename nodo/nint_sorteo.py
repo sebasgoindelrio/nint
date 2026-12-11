@@ -40,6 +40,17 @@ Mismo dueño (feedback de Grok, punto 14; 2026-12-10), solo si se pasa el mapa `
 - Quórum por dueños: la clase decide una respuesta solo si tiene al menos min_clase dueños distintos
   (contando al del autor). Si no, la respuesta queda pendiente, igual que con una clase pequeña.
 - Sin el mapa (duenos=None) todo es idéntico a antes: el piloto no cambia.
+v0.5 (11 dic, red definitiva; activa con panel=True):
+- Panel mixto: si la clase del autor no llega a min_clase (nodos o dueños), la respuesta ya no queda
+  pendiente sin más: la revisan PANEL = 3 nodos de CUALQUIER clase, de dueños distintos entre sí y del
+  autor, que puedan correr el modelo, sorteados con H("NINT-PANEL-1", faro, id, clave) y el faro de la
+  época en que entró en la muestra. Revisan con el margen de tolerancia (umbral 1,2 del nodo).
+  Cada ESPERA épocas sin veredicto se suman los PANEL siguientes del orden; cuenta un voto por dueño.
+  * 2 ACEPTADAS -> válida.
+  * 3 RECHAZADAS y ninguna ACEPTADA -> falta con multa (29 x U, o U en muestreo completo).
+  * 2 RECHAZADAS en otro caso -> anulada: no cobra esa respuesta, sin multa.
+  * si no hay al menos PANEL dueños posibles en toda la red, o faltan votos -> pendiente (retiene).
+  Cuando la clase llega a min_clase dueños, vuelve sola a la revisión de la misma clase.
 Uso: python3 nint_sorteo.py --faro HEX --nodos nodos.json --modelos modelos.json DIR... > resumen.json
   nodos.json: {"<clave_publica>": {"prestado": true|false}, ...}
 """
@@ -51,6 +62,7 @@ from nint_nodo import firma_valida   # Ed25519 sobre el JSON canónico sin "firm
 F_MUESTRA = 50_000          # f = 0.05 en millonésimas
 MULTA_NORMAL, MULTA_COMPLETO = 29, 1
 ESPERA = 24                 # épocas sin veredicto del verificador asignado antes de pasar al siguiente
+PANEL = 3                   # v0.5: revisores de un panel mixto (clase con menos de min_clase dueños)
 
 
 def canon(obj) -> bytes:
@@ -87,6 +99,8 @@ def clase_base(c) -> str:
     c = str(c or "").lower()
     if "metal" in c:
         return "apple-metal"
+    if "vulkan" in c:
+        return "gpu-vulkan"      # 11 dic: tarjetas gráficas por Vulkan (Windows: NVIDIA, AMD, Intel)
     if "cuda" in c:
         return "nvidia-cuda"
     return "cpu" if c else ""
@@ -105,6 +119,27 @@ def clases_de(nodos: dict, respuestas: list, verificaciones: list) -> dict:
     return cl
 
 
+def capaces(m: dict, nodos: dict, respuestas, verificaciones) -> set:
+    """Nodos que pueden verificar el modelo m. Un modelo con "min_ram_gb" solo lo verifican los nodos que
+    declaran al menos esa RAM ("ram_gb" en el alta o en sus registros firmados) o que ya publicaron
+    respuestas con ese modelo (lo corren). Sin "min_ram_gb", todos."""
+    minimo = m.get("min_ram_gb") or 0
+    if not minimo:
+        return set(nodos)
+    ram = {}
+    for k, d in nodos.items():
+        if isinstance(d, dict) and isinstance(d.get("ram_gb"), (int, float)):
+            ram[k] = d["ram_gb"]
+    corren = set()
+    for r in list(respuestas) + list(verificaciones):
+        k = r.get("clave_publica")
+        if k in nodos and isinstance(r.get("ram_gb"), (int, float)):
+            ram[k] = max(ram.get(k, 0), r["ram_gb"])
+        if k in nodos and r.get("tipo") == "respuesta" and r.get("modelo") == m.get("nombre"):
+            corren.add(k)
+    return {k for k, v in ram.items() if v >= minimo} | corren
+
+
 def duenos_de(nodos: dict) -> dict:
     """Mapa clave -> cuenta de cobro elegida con el reclamo (nodos.json). Es el punto de conexión para la
     red definitiva: liquidar(..., duenos=duenos_de(nodos))."""
@@ -121,12 +156,14 @@ def asignado(faro: str, rid: str, elegibles: list, intento: int):
 
 
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
-             min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None) -> dict:
+             min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
+             panel: bool = False) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
     retenidas: respuestas válidas retenidas en épocas anteriores (v0.4.3);
-    duenos: clave -> cuenta de cobro (ver duenos_de); None = sin regla de mismo dueño."""
+    duenos: clave -> cuenta de cobro (ver duenos_de); None = sin regla de mismo dueño;
+    panel: v0.5, una clase sin quórum se revisa con un panel mixto de 3 (ver arriba)."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -141,6 +178,8 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         if v.get("tipo") == "verificacion" and v.get("clave_publica") in nodos and firma_valida(v, v["clave_publica"]):
             verifs.setdefault(v.get("respuesta_sha256"), []).append(v)
     clases = clases_de(nodos, por_id.values(), [v for vs in verifs.values() for v in vs]) if v043 else {}
+    todas_v = [v for vs in verifs.values() for v in vs]
+    cap = {n: capaces(m, nodos, por_id.values(), todas_v) for n, m in modelos.items()} if v043 else {}
 
     credits, fines, estado, activos = {}, {}, {}, set()
     for rid in sorted(por_id):
@@ -172,10 +211,41 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         elif muestra:
             ep0, faro0 = origen.get(rid) or [epoca, faro]
             origen[rid] = [ep0, faro0]
-            if not quorum:
+            if not quorum and panel:
+                todos = set().union(*clases.values()) if clases else set()
+                candidatos = sorted(k for k in todos if k != autor and dueno(k) != dueno(autor) and k in cap[r["modelo"]])
+                orden, vistos = [], set()
+                for k in sorted(candidatos, key=lambda k: (h("NINT-PANEL-1", faro0, rid, k), k)):
+                    if dueno(k) not in vistos:   # un solo nodo por dueño en el panel
+                        vistos.add(dueno(k))
+                        orden.append(k)
+                if len(orden) < PANEL:
+                    decision = "pendiente"
+                else:
+                    intento = max(0, epoca - ep0) // ESPERA
+                    tocados = orden[:min(len(orden), PANEL * (intento + 1))]
+                    verificador = orden[:PANEL] if intento == 0 else tocados[-PANEL:]
+                    votos = {}
+                    for v in vs:
+                        k = v["clave_publica"]
+                        if k in tocados:
+                            # un voto por nodo: un rechazo suyo pesa más que una aceptación suya
+                            votos[k] = "RECHAZADA" if votos.get(k) == "RECHAZADA" else v.get("resultado")
+                    si = sum(1 for x in votos.values() if x == "ACEPTADA")
+                    no = sum(1 for x in votos.values() if x == "RECHAZADA")
+                    if si >= 2:
+                        decision = "valida"
+                    elif no >= PANEL and si == 0:
+                        decision = "falta"
+                    elif no >= 2:
+                        decision = "anulada"
+                    else:
+                        decision = "pendiente"
+            elif not quorum:
                 decision = "pendiente"
             else:
-                elegibles = sorted(k for k in clases.get(clase, ()) if k != autor and dueno(k) != dueno(autor))
+                elegibles = sorted(k for k in clases.get(clase, ()) if k != autor and dueno(k) != dueno(autor)
+                                   and k in cap[r["modelo"]])   # solo quien puede correr el modelo
                 intento = max(0, epoca - ep0) // ESPERA
                 verificador = asignado(faro0, rid, elegibles, intento)
                 # deciden solo los verificadores a los que ya les tocó (el actual y los anteriores que
@@ -212,7 +282,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     idle = sorted(n for n, d in nodos.items() if d.get("prestado") and n not in activos)
     resumen = {"credits": dict(sorted(credits.items())), "fines": dict(sorted(fines.items())), "idle": idle}
     cuenta = {k: sum(1 for e in estado.values() if e["decision"] == k)
-              for k in ("valida", "pendiente", "falta") + (("retenida",) if v043 else ())}
+              for k in ("valida", "pendiente", "falta") + (("retenida",) if v043 else ()) + (("anulada",) if panel else ())}
     pend = {rid for rid, e in estado.items() if e["decision"] == "pendiente"}
     return {"faro": faro, "resumen": resumen, "cuenta": cuenta,
             "en_muestra": sum(e["muestra"] for e in estado.values()), "respuestas": len(estado), "detalle": estado,

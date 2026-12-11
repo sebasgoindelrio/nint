@@ -10,6 +10,6 @@ venv/
 .DS_Store
 modelos/
 datos/
-nintred
+/cadena/nintred
 *.msix
 *.zip

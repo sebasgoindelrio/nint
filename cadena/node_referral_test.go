@@ -19,10 +19,10 @@ func nodoNuevo(t *testing.T) (string, ed25519.PrivateKey) {
 func TestNodeReferralSignedByNodeKey(t *testing.T) {
 	e, ctx := motorReferidos(t)
 	ctx = ctx.WithChainID("nint-ref-test")
-	invitador := sdk.AccAddress([]byte("cuenta-de-invitador-000"))
+	miguel := sdk.AccAddress([]byte("cuenta-de-miguel-000"))
 	e.Accounts = map[string]sdk.AccAddress{}
 	inviterKey, _ := nodoNuevo(t)
-	e.Accounts[inviterKey] = invitador
+	e.Accounts[inviterKey] = miguel
 	must(t, e.initPolicy(ctx, GenesisPolicy{Committee: []string{"1111111111111111111111111111111111111111111111111111111111111111"}, Threshold: 1}))
 	store := ctx.KVStore(e.Store)
 
@@ -40,7 +40,7 @@ func TestNodeReferralSignedByNodeKey(t *testing.T) {
 	must(t, e.applyNodeReferral(ctx, NodeReferral{brother, inviterKey, sig(brotherPriv, brother, inviterKey)}))
 	payouts := map[string]int64{}
 	splitReward(store, NodeAccount(brother), 1000, MaxReferralLevels, payouts)
-	if payouts[string(NodeAccount(brother))] != 950 || payouts[string(invitador)] != 50 {
+	if payouts[string(NodeAccount(brother))] != 950 || payouts[string(miguel)] != 50 {
 		t.Fatalf("reparto inesperado: %v", payouts)
 	}
 	if e.applyNodeReferral(ctx, NodeReferral{brother, inviterKey, sig(brotherPriv, brother, inviterKey)}) == nil {

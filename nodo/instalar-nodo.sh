@@ -7,7 +7,7 @@
 # en segundo plano y con baja prioridad. No pide contraseñas ni datos personales.
 # Desinstalar: bash ~/…/NINT-nodo/desinstalar.sh
 set -eu
-URL="${NINT_URL:-__URL__}"
+URL="${NINT_URL:-https://SERVIDOR-NINT}"
 bajar() { curl -fsSL --proto =https "$@"; }
 MODELO="qwen2.5:1.5b-instruct"
 SO="$(uname -s)"
@@ -50,15 +50,18 @@ say "3/6 Modelo $MODELO (unos 1 GB, solo la primera vez)"
 
 say "4/6 Programa del nodo"
 mkdir -p "$DIR/datos"; chmod 700 "$DIR"
-for f in nint_nodo.py nint_enlace.py nint_escalada.py nint_tesoreria.py nint_generador.py nint_generador_ia.py nint_motor.py nint_policy_v2.py casos.json modelos.json ciclo-nodo.sh SHA256SUMS; do
+bajar -o "$DIR/SHA256SUMS.nuevo" "$URL/archivos/SHA256SUMS" || falla "no se pudo descargar SHA256SUMS de $URL"
+# Lo fijo y, además, todo módulo del nodo (nint_*.py) que publique la red: p. ej. nint_presta.py (prestar memoria).
+FICHEROS="$(printf '%s\n' nint_nodo.py nint_enlace.py nint_escalada.py nint_tesoreria.py nint_generador.py nint_generador_ia.py nint_motor.py nint_policy_v2.py casos.json modelos.json ciclo-nodo.sh $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$DIR/SHA256SUMS.nuevo") | sort -u | tr '\n' ' ')"
+for f in $FICHEROS; do
   bajar -o "$DIR/$f.nuevo" "$URL/archivos/$f" || falla "no se pudo descargar $f de $URL"
 done
-( cd "$DIR" && for f in nint_nodo.py nint_enlace.py nint_escalada.py nint_tesoreria.py nint_generador.py nint_generador_ia.py nint_motor.py nint_policy_v2.py casos.json modelos.json ciclo-nodo.sh; do
+( cd "$DIR" && for f in $FICHEROS; do
     esperado="$(awk -v f="$f" '$2==f {print $1}' SHA256SUMS.nuevo)"
     real="$( (shasum -a 256 "$f.nuevo" 2>/dev/null || sha256sum "$f.nuevo") | awk '{print $1}')"
     [ -n "$esperado" ] && [ "$esperado" = "$real" ] || { echo "huella distinta: $f" >&2; exit 1; }
   done ) || falla "un fichero descargado no coincide con su huella"
-for f in nint_nodo.py nint_enlace.py nint_escalada.py nint_tesoreria.py nint_generador.py nint_generador_ia.py nint_motor.py nint_policy_v2.py casos.json modelos.json ciclo-nodo.sh SHA256SUMS; do mv "$DIR/$f.nuevo" "$DIR/$f"; done
+for f in $FICHEROS SHA256SUMS; do mv "$DIR/$f.nuevo" "$DIR/$f"; done
 chmod 700 "$DIR/ciclo-nodo.sh"
 echo "$URL" > "$DIR/url"
 [ -x "$DIR/venv/bin/python" ] || "$PYBASE" -m venv "$DIR/venv"

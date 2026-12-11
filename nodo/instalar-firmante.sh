@@ -3,7 +3,7 @@
 #   curl -fsSL https://SERVIDOR-NINT/instalar-firmante.sh | bash
 # Crea una clave de firma propia (se queda en este equipo; no lleva contraseña para poder firmar sola),
 # y cada 10 minutos baja las épocas propuestas, las recalcula por su cuenta y solo firma si coinciden.
-# Al terminar muestra la CLAVE PÚBLICA: hay que mandársela al coordinador del comité para que entre en el comité.
+# Al terminar muestra la CLAVE PÚBLICA: hay que mandársela a Sebastian para que entre en el comité.
 set -eu
 URL="${NINT_URL:-__URL__}"
 SO="$(uname -s)"
@@ -71,6 +71,6 @@ elif [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then
 fi
 
 say "Listo. Firmante instalado."
-echo "  CLAVE PÚBLICA DE FIRMA (mándasela al coordinador del comité): $PUB"
+echo "  CLAVE PÚBLICA DE FIRMA (mándasela a Sebastian): $PUB"
 echo "  Hasta que esa clave entre en el comité, el firmante comprueba las épocas pero sus firmas no cuentan."
 echo "  Registro: $DIR/firmante.log"

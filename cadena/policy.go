@@ -45,6 +45,8 @@ type GenesisPolicy struct {
 	// (binarios por plataforma con su sha256). Los siguientes los aprueban los nodos. Vacío: sin comprobar.
 	EngineVersion string `json:"engine_version,omitempty"`
 	EngineHash    string `json:"engine_hash,omitempty"`
+	// Retirada del depósito propio (withdrawals.go): épocas de espera. 0 = 168 (7 días).
+	DepositWaitEpochs int64 `json:"deposit_wait_epochs,omitempty"`
 }
 type CertifierSig struct {
 	Signer    string `json:"signer"`
