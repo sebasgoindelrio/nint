@@ -75,13 +75,29 @@ func (e Engine) bindVerified(ctx sdk.Context, account sdk.AccAddress, auditKey s
 	// Un nodo de alta abierta (sin cuenta en el génesis) reclama aquí lo que cobró en su cuenta
 	// derivada: pasan a la cuenta nueva el saldo, el depósito propio y el préstamo puente con su
 	// deuda, para que reclamar no sirva para dejar atrás deudas ni multas.
-	if len(e.Accounts[auditKey]) == 0 {
-		if err := e.moveNodeAccount(ctx, NodeAccount(auditKey), account); err != nil {
+	// Lo mismo para un nodo del génesis con cuenta propia en red.json, salvo que esa cuenta la
+	// compartan varios nodos (entonces el saldo no es solo suyo y se queda donde está).
+	from := e.Accounts[auditKey]
+	if len(from) == 0 {
+		from = NodeAccount(auditKey)
+	}
+	if !e.sharedGenesisAccount(auditKey, from) {
+		if err := e.moveNodeAccount(ctx, from, account); err != nil {
 			return err
 		}
 	}
 	store.Set(key, account)
 	return nil
+}
+
+// sharedGenesisAccount dice si otro nodo del génesis cobra en la misma cuenta.
+func (e Engine) sharedGenesisAccount(node string, acct sdk.AccAddress) bool {
+	for other, a := range e.Accounts {
+		if other != node && a.Equals(acct) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e Engine) moveNodeAccount(ctx sdk.Context, from, to sdk.AccAddress) error {

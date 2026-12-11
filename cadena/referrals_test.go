@@ -42,7 +42,8 @@ func TestPermanentReferralSharesCascadeWithoutIncreasingSupply(t *testing.T) {
 	must(t, err)
 	auditKey := hex.EncodeToString(auditPublic)
 	engine := Engine{Bank: bank, Store: keys[module], Committee: []ed25519.PublicKey{pub},
-		QuorumThreshold: 1, Network: "referral-test", Accounts: map[string]sdk.AccAddress{auditKey: a}}
+		QuorumThreshold: 1, Network: "referral-test",
+		Accounts: map[string]sdk.AccAddress{auditKey: sdk.AccAddress([]byte("auditor-genesis-acct"))}}
 	must(t, engine.Init(ctx, Head{Height: 0, Tip: "genesis"}))
 	must(t, engine.RegisterReferral(ctx, b, a))
 	must(t, engine.RegisterReferral(ctx, c, b))
