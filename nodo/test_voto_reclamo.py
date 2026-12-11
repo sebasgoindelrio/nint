@@ -70,6 +70,9 @@ class Buzon(unittest.TestCase):
         o = [self.b.estado_alta(p) for p in self.pub]
         self.assertEqual([x.get("orden") for x in o], [2, 1, 4, 3, 5])   # génesis por red.json, luego por hora del alta
         self.assertEqual(o[0]["total"], 5)
+        self.assertEqual(o[0]["invitados"], 0)
+        (self.d / "nodos.json").write_text(json.dumps({p: ({"invitado_por": self.pub[0]} if i in (2, 3) else {}) for i, p in enumerate(self.pub)}))
+        self.assertEqual(self.b.estado_alta(self.pub[0])["invitados"], 2)
         self.assertEqual(self.b.estado_alta("ab" * 32)["estado"], "desconocida")
         self.assertEqual(self.b.red()["nuevos_7d"], 2)   # los 2 admitidos en la época 2 (no los del génesis)
         import os

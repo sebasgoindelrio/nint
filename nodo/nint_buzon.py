@@ -477,7 +477,10 @@ class Buzon:
     def estado_alta(self, k: str) -> dict:
         if k in self.red()["nodos"]:
             orden = self.orden_alta()
-            return {"estado": "aprobada", **({"orden": orden[k], "total": len(orden)} if k in orden else {})}
+            nodos = leer_json(Path(self.conf["nodos"]), {})
+            invitados = sum(1 for v in nodos.values() if isinstance(v, dict) and v.get("invitado_por") == k)
+            return {"estado": "aprobada", "invitados": invitados,
+                    **({"orden": orden[k], "total": len(orden)} if k in orden else {})}
         return {"estado": "pendiente" if HEX64.match(k) and (self.datos / "altas" / f"{k}.json").exists() else "desconocida"}
 
     # --- Delegación y votaciones --------------------------------------------------------------------
