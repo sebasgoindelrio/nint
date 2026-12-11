@@ -194,7 +194,15 @@ func identidad(home string) error {
 	if err != nil {
 		return err
 	}
+	// pop: prueba de que este equipo tiene la clave de consenso, para pedir ser validador después del
+	// génesis (validators.go). La app del nodo la copia en su petición firmada.
+	pubHex := hex.EncodeToString(pub.Bytes())
+	pop, err := pv.Key.PrivKey.Sign(nint.ValidatorPopMessage(pubHex))
+	if err != nil {
+		return err
+	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]string{"pub_key": base64.StdEncoding.EncodeToString(pub.Bytes()),
+		"pub_key_hex": pubHex, "pop": hex.EncodeToString(pop),
 		"node_id": string(nodeKey.ID()), "cuenta_relayer": sdk.AccAddress(relayer.PubKey().Address()).String()})
 }
 
