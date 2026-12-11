@@ -17,7 +17,7 @@ Cada época solo paga registros que no entraron en épocas anteriores (incluidos
 quien firma usa SU copia de la época anterior, no la que le pasan, para que nadie cobre dos veces.
   nint_epoca.py juntar --epoca DIR
 """
-import argparse, getpass, hashlib, json, os, sys
+import argparse, getpass, hashlib, json, os, re, sys
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -77,14 +77,17 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               forzadas=frozenset(), reclamos=(), emision: dict | None = None, hora: int | None = None,
               escaladas: dict | None = None, tesoreria: dict | None = None, trabajos: list | None = None,
               generador: bool = False, receta_siguiente: dict | None = None, motor: dict | None = None,
-              corta: bool = False, referidos=(), textos_ia: dict | None = None, min_clase: int = 1, retencion: dict | None = None):
+              corta: bool = False, referidos=(), textos_ia: dict | None = None, min_clase: int = 1, retencion: dict | None = None,
+              comite: dict | None = None):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
     escaladas = {"entradas": pedidos y votos firmados, "pesos": salida de `nintred pesos`, "chain_id"}
     (None: sin escaladas, como la red de prueba).
     min_clase >= 2 activa la v0.4.3 (quórum de clase, verificador sorteado, retención); retencion =
-    {"origen", "retenidas", "asignaciones"} de la época anterior."""
+    {"origen", "retenidas", "asignaciones"} de la época anterior.
+    comite = {"committee": [claves], "threshold": n} ("comite_nuevo" de red.json): cambio del comité que
+    entra en la primera época que aún no lo lleve; la certifica el comité actual y vale desde la siguiente."""
     retencion = retencion or {}
     retenidas = frozenset(retencion.get("retenidas", []))
     abiertas = frozenset(forzadas) | retenidas
@@ -119,6 +122,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         gen = bloques_generador(red, n, epocas_prev)
         registros = [r for r in registros if r.get("tipo") != "respuesta" or sha(s.canon(r)) in abiertas
                      or respuesta_generada(r, gen) is not None]   # las pendientes ya se comprobaron al entrar
+        registros = sin_repetidas(registros, abiertas)
     liq = s.liquidar([r for r in registros if r.get("tipo") == "respuesta"],
                      [r for r in registros if r.get("tipo") == "verificacion"], faro, nodos, mods, forzadas,
                      min_clase, n, retencion.get("origen"), retenidas)
@@ -164,12 +168,24 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
             resumen["treasury_proposals"] = props
         if votos:
             resumen["treasury_votes"] = votos
+        delegs = te.delegaciones_para_la_epoca(tesoreria["entradas"], tesoreria["chain_id"], resultados_prev)
+        if delegs:
+            resumen["delegations"] = delegs
     extra_gen = {}
     if gen is not None:   # automejora: la historia de esta época fija las pruebas de la siguiente
         extra_gen = {"generador": avanzar_generador(gen, n, faro, registros, liq["detalle"], liq["cuenta"], receta_siguiente,
                                                    textos_ia)}
     if reclamos:   # la cadena pasa a la cuenta elegida lo cobrado y lo que se cobre después
-        resumen["claims"] = [{"node": r["nodo"], "account": r["cuenta"], "proof": r["prueba"]} for r in reclamos]
+        resumen["claims"] = [dict({"node": r["nodo"], "account": r["cuenta"], "proof": r["prueba"]},
+                                  **({"claim_key": r["llave"], "permit": r["permiso"]} if r.get("tipo") == "reclamo2" else {}))
+                             for r in reclamos]
+    if comite:   # cambio de comité: una sola vez (las épocas siguientes ya lo traen en su historia)
+        cu = {"committee": list(comite["committee"]), "threshold": int(comite["threshold"])}
+        if not (2 <= cu["threshold"] <= len(cu["committee"]) <= 21 and len(set(cu["committee"])) == len(cu["committee"])
+                and all(isinstance(k, str) and re.fullmatch(r"[0-9a-f]{64}", k) for k in cu["committee"])):
+            raise ValueError("comite_nuevo no válido")
+        if all(r.get("committee_update") != cu for r in resultados_prev):
+            resumen["committee_update"] = cu
     if referidos:   # la cadena registra al invitador (antes del pago de esta época)
         resumen["referrals"] = [{"node": r["nodo"], "inviter": r["invitador"], "sig": r["firma"]} for r in referidos]
     liq["pendientes"] = sorted(rid for rid, e in liq["detalle"].items() if e["decision"] == "pendiente")
@@ -278,6 +294,21 @@ def bloques_generador(red: str, n: int, epocas_prev: list) -> dict:
     if n not in bloques:
         bloques[n] = inicio(n)
     return {e: bloques[e] for e in bloques if e >= n - 1}
+
+
+def sin_repetidas(registros: list, abiertas) -> list:
+    """v0.5: sin número fijo de pruebas por nodo, una misma prueba (mismo nodo, modelo, época del generador
+    y texto) solo cuenta una vez: repetir una respuesta guardada no es trabajo. Se queda la que ya estaba
+    abierta y, si no, la de menor sha (igual para todos los firmantes)."""
+    clave = lambda r: (r.get("clave_publica"), r.get("modelo"), (r.get("gen") or {}).get("epoca"),
+                       sha((r.get("prompt") or "").encode()))
+    resp = [r for r in registros if r.get("tipo") == "respuesta" and r.get("gen")]
+    vistos, fuera = set(), set()
+    for r in sorted(resp, key=lambda r: (sha(s.canon(r)) not in abiertas, sha(s.canon(r)))):
+        if clave(r) in vistos:
+            fuera.add(id(r))
+        vistos.add(clave(r))
+    return [r for r in registros if id(r) not in fuera]
 
 
 def respuesta_generada(r: dict, gen: dict):
@@ -521,8 +552,36 @@ def mensaje_reclamo(chain_id: str, nodo: str, cuenta: str) -> bytes:
     return ("NINT:AUDITOR-ACCOUNT:1\x00" + chain_id + "\x00" + nodo + "\x00" + cuenta).encode()
 
 
+def mensaje_permiso_reclamo(chain_id: str, nodo: str, llave: str) -> bytes:
+    # Reclamo v2 (permissionMessage en auditor_binding.go): el nodo autoriza una "llave de reclamo"
+    # derivada de su clave. El código de reclamo de la app lleva esa llave y este permiso, sin dirección.
+    return ("NINT:RECLAMO-PERMISO:1\x00" + chain_id + "\x00" + nodo + "\x00" + llave).encode()
+
+
+def mensaje_cuenta_reclamo(chain_id: str, nodo: str, cuenta: str) -> bytes:
+    # Reclamo v2: la llave de reclamo firma la cuenta elegida (en el navegador, en nint.ch/claim).
+    return ("NINT:RECLAMO-CUENTA:1\x00" + chain_id + "\x00" + nodo + "\x00" + cuenta).encode()
+
+
+CAMPOS_RECLAMO = {"reclamo": ("tipo", "nodo", "cuenta", "prueba"),
+                  "reclamo2": ("tipo", "nodo", "llave", "permiso", "cuenta", "prueba")}
+
+
 def reclamo_valido(r, chain_id: str) -> bool:
     import re
+    if isinstance(r, dict) and r.get("tipo") == "reclamo2":
+        try:
+            if not (re.fullmatch(r"[0-9a-f]{64}", r["nodo"]) and re.fullmatch(r"[0-9a-f]{64}", r["llave"])
+                    and r["llave"] != r["nodo"] and cuenta_valida(r["cuenta"])
+                    and re.fullmatch(r"[0-9a-f]{128}", r["permiso"]) and re.fullmatch(r"[0-9a-f]{128}", r["prueba"])):
+                return False
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(r["nodo"])).verify(
+                bytes.fromhex(r["permiso"]), mensaje_permiso_reclamo(chain_id, r["nodo"], r["llave"]))
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(r["llave"])).verify(
+                bytes.fromhex(r["prueba"]), mensaje_cuenta_reclamo(chain_id, r["nodo"], r["cuenta"]))
+            return True
+        except Exception:
+            return False
     try:
         if not (isinstance(r, dict) and r.get("tipo") == "reclamo" and re.fullmatch(r"[0-9a-f]{64}", r["nodo"])
                 and cuenta_valida(r["cuenta"]) and re.fullmatch(r"[0-9a-f]{128}", r["prueba"])):
@@ -542,7 +601,7 @@ def aplicar_reclamos(base: dict, reclamos: list, chain_id: str | None) -> tuple[
     elegidos = {}
     for r in sorted(reclamos, key=canonical):
         if reclamo_valido(r, chain_id) and r["nodo"] in base and "cuenta" not in base[r["nodo"]]:
-            elegidos.setdefault(r["nodo"], {k: r[k] for k in ("tipo", "nodo", "cuenta", "prueba")})
+            elegidos.setdefault(r["nodo"], {k: r[k] for k in CAMPOS_RECLAMO[r["tipo"]]})
     aceptados = [elegidos[k] for k in sorted(elegidos)[:MAX_ALTAS_EPOCA]]
     nodos = dict(base)
     for r in aceptados:
@@ -694,7 +753,8 @@ def main():
                                             json.loads(Path(a.motor).read_text()) if a.motor else None,
                                             bool(red_conf.get("liquidacion_corta")), referidos,
                                             json.loads(Path(a.textos_ia).read_text()).get("textos") if a.textos_ia else None,
-                                            int(red_conf.get("min_clase", 1)), ret)
+                                            int(red_conf.get("min_clase", 1)), ret,
+                                            comite=red_conf.get("comite_nuevo"))
         out = Path(a.salida); out.mkdir(parents=True, exist_ok=True)
         (out / "registros.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in registros))
         (out / "nodos.json").write_text(json.dumps(nodos, indent=1))
@@ -710,7 +770,8 @@ def main():
         if tesoreria is not None:
             res = export["result"]["epochs"][-1]
             usados = [dict(p, tipo="propuesta_tesoreria") for p in res.get("treasury_proposals", [])] + \
-                     [dict(v, tipo="voto_tesoreria") for v in res.get("treasury_votes", [])]
+                     [dict(v, tipo="voto_tesoreria") for v in res.get("treasury_votes", [])] + \
+                     [dict(x, tipo="delegacion") for x in res.get("delegations", [])]
             (out / "tesoreria.jsonl").write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in usados))
         (out / "modelos.json").write_text(json.dumps(modelos, indent=1, ensure_ascii=False))
         (out / "incluidos.json").write_text(json.dumps(sorted(ya | cerrados(registros, liq))))
@@ -771,7 +832,8 @@ def main():
                                                    reclamos, emision, hora, escaladas, tesoreria, trabajos,
                                                    bool(red_conf.get("generador")), receta_propuesta(export),
                                                    motor_propuesto(export), bool(red_conf.get("liquidacion_corta")),
-                                                   referidos, textos_propuestos(export), int(red_conf.get("min_clase", 1)), ret)
+                                                   referidos, textos_propuestos(export), int(red_conf.get("min_clase", 1)), ret,
+                                                   comite=red_conf.get("comite_nuevo"))
         except ValueError as e:
             sys.exit(f"NO FIRMO: {e}")
         if canonical(export2) != canonical(export) or canonical(checkpoint2) != canonical(checkpoint):

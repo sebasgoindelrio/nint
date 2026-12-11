@@ -1,12 +1,12 @@
 #!/bin/bash
-# Actualización automática de NINT.app (la llama ciclo.sh; como mucho una vez cada 6 horas).
+# Actualización automática de NINT.app (la llama ciclo.sh; como mucho una vez cada hora).
 # Lee $URL/descargas/mac.json: {"macos14": {"version", "url", "sha256"}, "macos13": {...}}.
 # Si hay una versión mayor que la instalada: baja el .dmg, comprueba su sha256, lo monta y verifica la
 # app (firma completa, Developer ID del equipo 8ZTUXET6Z6, aceptada por Gatekeeper, mismo identificador
 # y la versión anunciada). Solo si todo pasa, cambia la app de una vez (copia al lado y mv), conserva la
 # anterior para volver atrás si la nueva no arranca y vuelve a cargar las tareas en segundo plano.
 # Sin ventanas ni contraseñas: si no hay permiso para escribir donde está la app, solo lo apunta.
-# Pruebas: NINT_ACTUALIZACION_JSON=fichero local (permite url de fichero), NINT_ACTUALIZAR_YA=1 (sin las 6 h).
+# Pruebas: NINT_ACTUALIZACION_JSON=fichero local (permite url de fichero), NINT_ACTUALIZAR_YA=1 (sin esperar la hora).
 set -u
 R="$(cd "$(dirname "$0")" && pwd)"; APP="$(cd "$R/../.." && pwd)"
 DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"
@@ -17,7 +17,7 @@ case "$(uname -m)" in arm64) PY="$R/python-arm64/bin/python3" ;; *) PY="$R/pytho
 VAR=macos14; [ -f "$R/motor_local" ] && VAR=macos13
 A="$DATA/actualizacion"; mkdir -p "$A"
 AHORA="$(date +%s)"; ULT="$(cat "$A/ultima" 2>/dev/null || echo 0)"
-[ -n "${NINT_ACTUALIZAR_YA:-}" ] || [ $((AHORA - ULT)) -ge 21600 ] || exit 0
+[ -n "${NINT_ACTUALIZAR_YA:-}" ] || [ $((AHORA - ULT)) -ge 3600 ] || exit 0
 echo "$AHORA" > "$A/ultima"
 
 PROTO="=https"; [ -n "${NINT_ACTUALIZACION_JSON:-}" ] && PROTO="=https,file"

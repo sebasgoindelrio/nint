@@ -114,13 +114,20 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 					Node    string `json:"node"`
 					Account string `json:"account"`
 					Proof   string `json:"proof"`
+					// Reclamo v2 (código de reclamo de la app): llave de reclamo y permiso del nodo.
+					ClaimKey string `json:"claim_key,omitempty"`
+					Permit   string `json:"permit,omitempty"`
 				} `json:"claims"`
+				Delegations []NodeDelegation `json:"delegations"`
+				// Cambio del comité certificador, aprobado por el comité actual al firmar esta época.
+				CommitteeUpdate *CommitteeUpdate `json:"committee_update"`
 				EscalationRequests  []EscalationRequest  `json:"escalation_requests"`
 				EscalationDecisions []EscalationDecision `json:"escalation_decisions"`
 				TreasuryProposals   []TreasuryProposal   `json:"treasury_proposals"`
 				TreasuryVotes       []TreasuryVote       `json:"treasury_votes"`
 				ClientTasks         []ClientTask         `json:"client_tasks"`
 				Referrals           []NodeReferral       `json:"referrals"`
+				Withdrawals         []DepositWithdrawal  `json:"deposit_withdrawals"`
 			} `json:"epochs"`
 		} `json:"result"`
 	}
@@ -237,7 +244,17 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 		account, err1 := sdk.AccAddressFromBech32(c.Account)
 		proof, err2 := hex.DecodeString(c.Proof)
 		one, keep := cache.CacheContext()
-		if err1 == nil && err2 == nil && e.BindAuditor(one, account, c.Node, proof) == nil {
+		bind := func() error { return e.BindAuditor(one, account, c.Node, proof) }
+		if c.ClaimKey != "" || c.Permit != "" {
+			bind = func() error {
+				permit, err := hex.DecodeString(c.Permit)
+				if err != nil {
+					return err
+				}
+				return e.BindAuditorWithPermit(one, account, c.Node, c.ClaimKey, permit, proof)
+			}
+		}
+		if err1 == nil && err2 == nil && bind() == nil {
 			keep()
 			cache.EventManager().EmitEvent(sdk.NewEvent("nint_claimed",
 				sdk.NewAttribute("node", c.Node), sdk.NewAttribute("account", c.Account)))
@@ -259,13 +276,42 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 	if err := e.applyFaults(cache, summary.Fines, summary.Idle); err != nil {
 		return err
 	}
+	// Retiradas del depósito propio: las peticiones de esta época entran en espera y se entrega lo
+	// que ya cumplió la espera. Después de las multas, para que una multa de esta época aún alcance.
+	for _, w := range summary.Withdrawals {
+		one, keep := cache.CacheContext()
+		if e.applyWithdrawal(one, uint64(checkpoint.Height), w) == nil {
+			keep()
+			cache.EventManager().EmitEvent(sdk.NewEvent("nint_withdrawal_requested",
+				sdk.NewAttribute("node", w.Node), sdk.NewAttribute("amount", fmt.Sprint(w.Amount))))
+		}
+	}
+	if err := e.releaseWithdrawals(cache, uint64(checkpoint.Height)); err != nil {
+		return err
+	}
 	// Pagos de clientes: cajas por trabajo, 80 % a los nodos y 20 % a la tesorería; devoluciones.
 	if err := e.applyClientTasks(cache, uint64(checkpoint.Height), summary.ClientTasks); err != nil {
 		return err
 	}
 	// Tesorería votada por los nodos: propuestas, votos y pagos aprobados (decide la cadena).
+	// Delegaciones de voto: antes de contar votos, para que la de esta época ya valga.
+	for _, d := range summary.Delegations {
+		one, keep := cache.CacheContext()
+		if e.applyDelegation(one, d) == nil {
+			keep()
+			cache.EventManager().EmitEvent(sdk.NewEvent("nint_delegated",
+				sdk.NewAttribute("node", d.Node), sdk.NewAttribute("delegate", d.Delegate)))
+		}
+	}
 	if err := e.applyTreasury(cache, uint64(checkpoint.Height), summary.TreasuryProposals, summary.TreasuryVotes); err != nil {
 		return err
+	}
+	if summary.CommitteeUpdate != nil {
+		if err := e.updateCommittee(cache, *summary.CommitteeUpdate); err != nil {
+			return err
+		}
+		cache.EventManager().EmitEvent(sdk.NewEvent("nint_committee_updated",
+			sdk.NewAttribute("threshold", fmt.Sprint(summary.CommitteeUpdate.Threshold))))
 	}
 	next, err := json.Marshal(checkpoint.Head)
 	if err != nil {

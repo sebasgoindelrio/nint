@@ -5,7 +5,7 @@
 # Descargas fijadas por huella (se comprueban antes de usarlas).
 set -eu
 AQUI="$(cd "$(dirname "$0")" && pwd)"; NODO="$(cd "$AQUI/.." && pwd)"
-B="$1"; URL="${2:?falta la URL del servidor NINT}"
+B="$1"; URL="${2:-https://SERVIDOR-NINT}"
 # MOTOR=llamacpp: variante sin Ollama (Ollama con logprobs pide macOS 14). Lleva llama.cpp oficial
 # (b12977, macOS 13.3 o posterior), el mismo binario que ya aprobó la red para el motor llama.cpp.
 MOTOR="${MOTOR:-ollama}"
@@ -49,16 +49,20 @@ for a in aarch64 x86_64; do
   plat=$([ $a = aarch64 ] && echo macosx_11_0_arm64 || echo macosx_10_13_x86_64)
   # Versiones exactas y sha256 de cada rueda (requisitos-*.txt): dos construcciones dan lo mismo.
   "$R/python-arm64/bin/python3" -m pip install -q --disable-pip-version-check --only-binary=:all: --no-deps \
-    --no-compile --require-hashes --platform "$plat" --platform macosx_10_9_universal2 --python-version 3.12 \
+    --no-compile --require-hashes --platform "$plat" --platform macosx_13_0_$([ $a = aarch64 ] && echo arm64 || echo x86_64) --platform macosx_10_9_universal2 --python-version 3.12 \
     --implementation cp --target "$d/lib/python3.12/site-packages" \
     -r "$AQUI/requisitos-$([ $a = aarch64 ] && echo arm64 || echo x86_64).txt"
   rm -rf "$d/lib/python3.12/test" "$d/include" "$d/share" "$d/lib/python3.12/site-packages/bin"
   find "$d/lib/python3.12/site-packages" -name "*.dist-info" -exec rm -f {}/RECORD {}/INSTALLER {}/direct_url.json \;
 done
 for f in $(cat "$AQUI/ficheros"); do cp -X "$NODO/$f" "$R/nodo/"; done
+# Firmante del comité (0.4): su código va también en la app; solo trabaja si la llave del nodo está en el comité.
+for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_firmante.py nint_firmante_red.py; do cp -X "$NODO/$f" "$R/nodo/"; done
 ( cd "$R/nodo" && shasum -a 256 $(cat "$AQUI/ficheros") > SHA256SUMS.app )
 cp -X "$AQUI/NINT" "$APP/Contents/MacOS/NINT"; cp -X "$AQUI/actualizar.sh" "$AQUI/ciclo.sh" "$AQUI/ficheros" "$AQUI/desinstalar.sh" "$AQUI/comprobar-app.sh" "$R/"
 chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/desinstalar.sh" "$R/comprobar-app.sh"
+# Ventana (0.4): la común (nint_ventana.py), su capa Mac y el logotipo dorado de la app de Windows.
+cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$R/"; cp -X "$NODO/app-store/assets/icono-ventana.png" "$R/"
 echo "$URL" > "$R/url"
 [ -f /Applications/Ollama.app/Contents/Resources/icon.icns ] || true
 cat > "$APP/Contents/Info.plist" <<P
@@ -79,10 +83,10 @@ P
 # Firma. Con la identidad Developer ID en el llavero: firma real (runtime endurecido + sello de tiempo),
 # de dentro hacia fuera, y después notarización del .dmg. Sin ella: firma ad hoc como antes
 # (el primer arranque pide "Abrir" a mano). construir_adhoc.sh es la versión anterior, solo ad hoc.
-#   NINT_IDENTIDAD="Developer ID Application: ..."
+#   NINT_IDENTIDAD="Developer ID Application: ..."  (por defecto la de 8ZTUXET6Z6)
 #   NINT_PERFIL=NINT   perfil de notarytool guardado en el llavero
 #   NOTARIZAR=0        firma con Developer ID pero no envía a Apple
-IDENT="${NINT_IDENTIDAD:?define NINT_IDENTIDAD con tu certificado Developer ID}"
+IDENT="${NINT_IDENTIDAD:-Developer ID Application: Sebastian Goin (8ZTUXET6Z6)}"
 PERFIL="${NINT_PERFIL:-NINT}"
 find "$APP" -name "__pycache__" -prune -exec rm -rf {} + ; find "$APP" -name "*.pyc" -delete
 xattr -cr "$APP"

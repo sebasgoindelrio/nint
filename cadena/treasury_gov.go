@@ -220,17 +220,7 @@ func (e Engine) advanceTreasury(ctx sdk.Context, epoch uint64) error {
 		p, _ := getProposal(store, id)
 		switch {
 		case p.Status == "voting" && epoch >= p.Opened+VotingEpochs:
-			var total, yes, no uint64
-			for _, w := range p.Weights {
-				total += w
-			}
-			for a, y := range p.Votes {
-				if y {
-					yes += p.Weights[a]
-				} else {
-					no += p.Weights[a]
-				}
-			}
+			total, yes, no := e.tallyWithDelegation(ctx, p)
 			voted := yes + no
 			if len(p.Votes) >= 3 && 2*voted >= total && 3*yes >= 2*voted {
 				p.Status, p.Approved = "approved", epoch

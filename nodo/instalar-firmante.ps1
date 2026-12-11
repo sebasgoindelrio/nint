@@ -2,7 +2,7 @@
 #   [Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://SERVIDOR-NINT/instalar-firmante.ps1 | iex
 # Crea una clave de firma propia (se queda en este equipo; sin contrasena para poder firmar sola) y cada
 # 10 minutos baja las epocas propuestas, las recalcula por su cuenta y solo firma si coinciden.
-# Al terminar muestra la CLAVE PUBLICA: hay que mandarsela al coordinador del comite para que entre en el comite.
+# Al terminar muestra la CLAVE PUBLICA: hay que mandarsela a Sebastian para que entre en el comite.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -64,6 +64,6 @@ if (-not $env:NINT_SIN_PROGRAMAR) {
 }
 
 Write-Host "`nListo. Firmante instalado." -ForegroundColor Green
-Write-Host "  CLAVE PUBLICA DE FIRMA (mandasela al coordinador del comite): $Pub"
+Write-Host "  CLAVE PUBLICA DE FIRMA (mandasela a Sebastian): $Pub"
 Write-Host '  Hasta que esa clave entre en el comite, el firmante comprueba las epocas pero sus firmas no cuentan.'
 Write-Host "  Registro: $Dir\firmante.log    Parar: Unregister-ScheduledTask -TaskName 'NINT firmante'"

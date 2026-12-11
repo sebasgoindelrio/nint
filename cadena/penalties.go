@@ -25,11 +25,14 @@ func applyFine(store storetypes.KVStore, account sdk.AccAddress, amount uint64) 
 			fundReceive(store, charged)
 		}
 		setLoan(store, account, loan)
-		return charged, 0
+		// Lo que el depósito no cubrió sale de lo que esté en espera de retirada (withdrawals.go).
+		late := fineUnbonding(store, account, amount-charged)
+		return charged + late, late
 	}
 	own := getU(store, ownDepositKey(account))
 	charged = min(amount, own)
 	setU(store, ownDepositKey(account), own-charged)
+	charged += fineUnbonding(store, account, amount-charged)
 	return charged, charged
 }
 

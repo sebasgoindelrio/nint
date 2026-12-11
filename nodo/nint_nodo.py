@@ -120,6 +120,68 @@ def _gen_para(receta):
         import nint_generador as g
         return g
 
+
+_RAM = []
+
+
+def ram_gb():
+    """Memoria total del equipo en GB, redondeada como en las apps: round(total en GB). Un portátil de
+    8 GB en el que Windows muestra 7,7 cuenta como 8. None si no se sabe."""
+    if not _RAM:
+        x = _ram_total()
+        _RAM.append(round(x) if x else None)
+    return _RAM[0]
+
+
+def disco_gb(carpeta) -> int | None:
+    """GB libres en la carpeta de datos del nodo, redondeados hacia abajo (lo usa el reparto del préstamo
+    de memoria para elegir qué nodo guarda el modelo entero). None si no se sabe."""
+    try:
+        import shutil
+        return int(shutil.disk_usage(str(carpeta)).free // 2 ** 30)
+    except Exception:
+        return None
+
+
+def _disco(carpeta) -> dict:
+    g = disco_gb(carpeta)
+    return {"disco_gb": g} if g is not None else {}
+
+
+def _ram_total():
+    import subprocess
+    try:
+        if sys.platform == "darwin":
+            return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout) / 2 ** 30
+        if sys.platform.startswith("linux"):
+            for l in open("/proc/meminfo"):
+                if l.startswith("MemTotal:"):
+                    return int(l.split()[1]) / 2 ** 20
+        if sys.platform == "win32":
+            import ctypes
+            class M(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong), ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = M(); m.dwLength = ctypes.sizeof(M)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return m.ullTotalPhys / 2 ** 30
+    except Exception:
+        return None
+    return None
+
+
+def por_ciclo(cfg: dict, clase: str, campo: str = "por_ciclo") -> int:
+    """Pruebas propias por ciclo (v0.5, «más potencia = más NINT»). No hay número fijo en la red: cada
+    prueba se paga igual y el nodo hace las que pueda. Con tarjeta gráfica, por defecto todas las que le
+    tocan en la época (con el tope de tiempo segundos_ciclo); en portátiles y equipos sin gráfica, 2 por
+    ciclo para no cargar el equipo. «max» o un número en la configuración cambian el defecto."""
+    v = cfg.get(campo)
+    if v is None:
+        v = "max" if clase_base(clase) in ("nvidia-cuda", "gpu-vulkan") else 2
+    return 10**9 if v == "max" else max(0, int(v))
+
 class Ollama:
     def __init__(self, url: str):
         self.url = url.rstrip("/")
@@ -150,6 +212,18 @@ class Ollama:
             "model": modelo, "prompt": prompt, "stream": False, "logprobs": True, "keep_alive": 0,
             "options": {"temperature": 0, "seed": 0, "num_predict": num_predict, "top_k": 1}})
 
+    def en_gpu(self, modelo: str):
+        """¿Calcula este modelo en la tarjeta gráfica? Lo carga un momento y mira /api/ps (size_vram).
+        None si no se puede saber."""
+        try:
+            self.llamar("/api/generate", {"model": modelo, "keep_alive": "1m"}, timeout=300)
+            ps = self.llamar("/api/ps", timeout=10).get("models") or []
+            self.llamar("/api/generate", {"model": modelo, "keep_alive": 0}, timeout=60)
+            m = [x for x in ps if x.get("name") == modelo or x.get("model") == modelo] or ps
+            return any(int(x.get("size_vram") or 0) > 0 for x in m) if m else None
+        except Exception:
+            return None
+
     def top(self, modelo: str, texto_crudo: str) -> list:
         r = self.llamar("/api/generate", {
             "model": modelo, "prompt": texto_crudo, "raw": True, "stream": False, "logprobs": True,
@@ -158,15 +232,21 @@ class Ollama:
         return (r.get("logprobs") or [{}])[0].get("top_logprobs", [])
 
 
-def clase_hardware(ollama_version: str = "", motor: str | None = None) -> str:
-    """Una de las 3 clases de la red. La versión del motor ya no forma parte de la clase: va aparte
-    (motor_huella / "ollama" en cada registro)."""
+def clase_hardware(ollama_version: str = "", motor: str | None = None, gpu: bool | None = None) -> str:
+    """Clase de equipo de la red según lo que DE VERDAD calcula (gpu = Ollama.en_gpu; None = no se sabe).
+    La versión del motor no forma parte de la clase: va aparte (motor_huella / "ollama" en cada registro).
+    11 dic: en Windows la app lleva Ollama con Vulkan (NVIDIA, AMD e Intel) y sin CUDA, así que una tarjeta
+    gráfica en Windows es "gpu-vulkan"; si el modelo calcula en el procesador, "cpu" aunque haya NVIDIA."""
     sistema, maquina = platform.system().lower(), platform.machine().lower()
     if sistema == "darwin" and maquina in ("arm64", "aarch64"):
         return "apple-metal"
-    if Path("/proc/driver/nvidia/version").exists() or (sistema == "windows" and __import__("shutil").which("nvidia-smi")):
+    if gpu is False:
+        return "cpu"
+    if sistema == "windows":
+        return "gpu-vulkan" if gpu else "cpu"
+    if Path("/proc/driver/nvidia/version").exists():
         return "nvidia-cuda"
-    return "cpu"
+    return "gpu-vulkan" if gpu else "cpu"
 
 
 def clase_base(c) -> str:
@@ -176,6 +256,8 @@ def clase_base(c) -> str:
     c = str(c or "").lower()
     if "metal" in c:
         return "apple-metal"
+    if "vulkan" in c:
+        return "gpu-vulkan"
     if "cuda" in c:
         return "nvidia-cuda"
     return "cpu" if c else ""
@@ -276,7 +358,10 @@ class Nodo:
 
     def modelos_listos(self) -> list:
         listos = []
+        ram = ram_gb()
         for m in self.cfg["modelos"]:
+            if m.get("min_ram_gb") and ram is not None and ram < m["min_ram_gb"]:   # ram ya redondeada
+                continue   # modelo para equipos con más memoria: este nodo no lo audita ni lo verifica
             if m.get("laboratorio") and (self.motor_local or not self.preparar_laboratorio(m)):
                 continue
             if self.motor_local:
@@ -369,11 +454,14 @@ class Nodo:
     def generar_propias(self, clave, modelos, cuantas: int, ov: str, clase: str) -> int:
         hechas = 0
         orden = self.orden_casos()
+        fin = time.time() + float(self.cfg.get("segundos_ciclo", 900))   # v0.5: sin número fijo, con tope de tiempo
         for m in modelos:
             cursores = self.estado.setdefault("cursor", {})
             vistos = self.estado.setdefault("respuesta_sha", {})
             generados = self.casos_generados(clave, m["nombre"])
             for _ in range(cuantas):
+                if time.time() > fin:
+                    break
                 i = cursores.get(m["nombre"], 0)
                 if generados is not None:   # pruebas del generador de la época (no casos fijos)
                     if not generados[0]:
@@ -395,7 +483,7 @@ class Nodo:
                 clave_vista = f"{m['nombre']}|{caso['id']}"
                 previo = vistos.get(clave_vista)
                 fila = {
-                    "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave),
+                    "v": VERSION, "tipo": "respuesta", "nodo": self.nombre, "clave_publica": publica(clave), **({"ram_gb": ram_gb()} if ram_gb() else {}), **_disco(self.dir),
                     "hora": ahora(), "segundos": round(time.time() - t0, 2),
                     "modelo": m["nombre"], "pesos_sha256": m["pesos_sha256"],
                     "plantilla_sha256": m["plantilla_sha256"], "sistema_sha256": m["sistema_sha256"],
@@ -472,7 +560,7 @@ class Nodo:
         disputa = propio_veredicto is not None and propio_veredicto != fila.get("veredicto")
         resultado = "RECHAZADA" if motivos else ("DISPUTA" if disputa else "ACEPTADA")
         salida = {
-            "v": VERSION, "tipo": "verificacion", "nodo": self.nombre, "clave_publica": publica(clave),
+            "v": VERSION, "tipo": "verificacion", "nodo": self.nombre, "clave_publica": publica(clave), **({"ram_gb": ram_gb()} if ram_gb() else {}), **_disco(self.dir),
             "hora": ahora(), "segundos": round(time.time() - t0, 2), "ollama": ov, "clase_hw": clase,
             **self.motor_campos(), "de_nodo": fila.get("nodo"), "de_clase_hw": fila.get("clase_hw"), "respuesta_sha256": huella,
             "caso_id": fila.get("caso_id"), "modelo": fila.get("modelo"), "umbral": umbral,
@@ -506,7 +594,7 @@ class Nodo:
             asign = json.loads((self.dir / "asignadas.json").read_text()).get("asignaciones", {})
         except (OSError, ValueError):
             asign = {}
-        mias = {rid for rid, k in asign.items() if k == mia}
+        mias = {rid for rid, k in asign.items() if k == mia or (isinstance(k, list) and mia in k)}   # v0.5: panel de 3
         filas = []
         for par, pub in sorted(pares.items()):
             for archivo in sorted(f for r in raices for f in (r / par).glob("*.jsonl")):
@@ -684,12 +772,15 @@ class Nodo:
             self.preparar_motor(resumen)
             if self.motor_nombre:
                 ov = self.motor_nombre
-            clase = clase_hardware(ov, self.motor_nombre)
             modelos = self.modelos_listos()
+            mac_metal = platform.system() == "Darwin" and platform.machine().lower() in ("arm64", "aarch64")
+            gpu = self.ollama.en_gpu(modelos[0]["nombre"]) if modelos and not self.motor_local and not mac_metal else None
+            clase = clase_hardware(ov, self.motor_nombre, gpu)
+            resumen["clase"] = clase
             resumen["modelos"] = [m["nombre"] for m in modelos]
             resumen["votos_escalada"] = self.votar_escaladas(clave, modelos, ov, clase)
-            resumen["verificadas"] = self.verificar_ajenas(clave, modelos, int(self.cfg.get("verificar_por_ciclo", 2)), ov, clase)
-            resumen["generadas"] = self.generar_propias(clave, modelos, int(self.cfg.get("por_ciclo", 2)), ov, clase)
+            resumen["verificadas"] = self.verificar_ajenas(clave, modelos, por_ciclo(self.cfg, clase, "verificar_por_ciclo"), ov, clase)
+            resumen["generadas"] = self.generar_propias(clave, modelos, por_ciclo(self.cfg, clase), ov, clase)
             self.evolucionar_motor(clave, resumen)
         except Exception as exc:
             resumen["error"] = f"{type(exc).__name__}: {exc}"

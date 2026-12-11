@@ -47,7 +47,7 @@ elif ! curl -fsS "$OL/api/version" >/dev/null 2>&1; then
   launchctl kickstart -k "gui/$(id -u)/org.nint.motor" 2>/dev/null || (nohup "$R/motor/ollama" serve >> "$DATA/datos/motor.log" 2>&1 &)
   for _ in $(seq 1 30); do curl -fsS "$OL/api/version" >/dev/null 2>&1 && break; sleep 2; done
 fi
-[ -f "$R/motor_local" ] || for m in $("$PY" -c 'import json,sys; [print(x["nombre"]) for x in json.load(open(sys.argv[1]))["modelos"]]' "$C/modelos.json"); do
+[ -f "$R/motor_local" ] || for m in $("$PY" -c 'import json,sys; g=round(int(sys.argv[2])/1024**3); [print(x["nombre"]) for x in json.load(open(sys.argv[1]))["modelos"] if g >= float(x.get("min_ram_gb") or 0)]' "$C/modelos.json" "$(sysctl -n hw.memsize)"); do
   "$R/motor/ollama" show "$m" >/dev/null 2>&1 || { log "descargando el modelo $m"; "$R/motor/ollama" pull "$m" >/dev/null 2>&1 || log "no se pudo descargar $m"; }
 done
 
@@ -57,3 +57,53 @@ SB=""; [ -n "${NINT_SOLO_BAJAR:-}" ] && SB="--solo-bajar"
 "$PY" "$C/nint_enlace.py" --config "$DATA/nodo.json" --url "$URL" $SB sincronizar || log "sin conexión con el buzón (se reintenta en el siguiente ciclo)"
 "$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" ciclo
 "$PY" "$C/nint_enlace.py" --config "$DATA/nodo.json" --url "$URL" $SB sincronizar || true
+
+# 4. Número de nodo fundador e invitados (una vez por hora; la app lo enseña al abrirla).
+F="$DATA/fundador.json"
+if [ -f "$C/nint_app.py" ] && { [ ! -f "$F" ] || [ -n "$(find "$F" -mmin +55 2>/dev/null)" ]; }; then
+  "$PY" "$C/nint_app.py" --config "$DATA/nodo.json" --url "$URL" fundador 2>/dev/null | tail -1 > "$F.tmp"
+  grep -q '"orden"' "$F.tmp" && mv "$F.tmp" "$F" || rm -f "$F.tmp"
+fi
+
+# 5. Firmante del comité (0.4), como en la app de Windows: solo si la llave de este nodo está en el comité
+# de la red (red.json del buzón). Usa la llave del nodo; su código vive en firmante/codigo y se pone al
+# día solo con huellas (nint_firmante_red.py). Si no está en el comité, no hace nada (ni baja épocas).
+F="$DATA/firmante"; RN="$R/nodo"
+MIA="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave 2>/dev/null)"
+if [ ${#MIA} = 64 ] && [ -f "$RN/nint_firmante_red.py" ] \
+   && curl -fsS --proto =https --max-time 60 "$URL/archivos/red.json" 2>/dev/null \
+      | "$PY" -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(sys.stdin).get("committee", []) else 1)' "$MIA"; then
+  mkdir -p "$F/codigo"; chmod 700 "$F"
+  [ -f "$F/clave.pem" ] || { cp "$DATA/datos/clave.pem" "$F/clave.pem"; chmod 600 "$F/clave.pem"; log "firmante: esta llave está en el comité; empieza a firmar"; }
+  for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py nint_generador.py \
+           nint_generador_ia.py nint_nodo.py nint_policy_v2.py nint_firmante.py nint_firmante_red.py modelos.json; do
+    [ -f "$F/codigo/$f" ] || cp "$RN/$f" "$F/codigo/" 2>/dev/null || cp "$C/$f" "$F/codigo/" 2>/dev/null
+  done
+  "$PY" "$F/codigo/nint_firmante_red.py" --dir "$F" --url "$URL" --log "$F/firmante.log" || log "firmante: ciclo con error (ver firmante/firmante.log)"
+fi
+
+# 6. Votaciones nuevas (0.5): una notificación del sistema por votación, solo si no votó ni delega.
+# Al abrir NINT después, la ventana va directa a Votar (fichero «abrir-votar»).
+if [ -f "$C/nint_app.py" ]; then
+  IDI="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("idioma",""))' "$DATA/ajustes.json" 2>/dev/null)"
+  [ -n "$IDI" ] || IDI="$(defaults read -g AppleLanguages 2>/dev/null | tr -d ' "(),\n' | cut -c1-2)"
+  "$PY" "$C/nint_app.py" --config "$DATA/nodo.json" --url "$URL" votaciones 2>/dev/null | tail -1 \
+  | "$PY" -c '
+import json, sys, subprocess
+from pathlib import Path
+data, idi = Path(sys.argv[1]), ("es" if sys.argv[2] == "es" else "en")
+d = json.loads(sys.stdin.read() or "{}")
+if d.get("error") or d.get("mi_delegado"):
+    sys.exit(0)
+p = data / "votos-avisados.json"
+vistas = json.loads(p.read_text()) if p.exists() else []
+for x in d.get("votaciones") or []:
+    if x.get("id") in vistas or x.get("mi_voto") is not None:
+        continue
+    t = (x.get("titulo_es" if idi == "es" else "titulo_en") or x.get("id", "")).replace(chr(34), chr(39)).replace(chr(92), "/")
+    msg = ("Hay una votación nueva en NINT: " + t + ". Abre NINT para votar.") if idi == "es" else ("There is a new vote in NINT: " + t + ". Open NINT to vote.")
+    subprocess.run(["osascript", "-e", "display notification \"" + msg + "\" with title \"NINT\""], capture_output=True)
+    vistas.append(x.get("id")); (data / "abrir-votar").touch()
+p.write_text(json.dumps(vistas[-200:]))
+' "$DATA" "$IDI" || true
+fi

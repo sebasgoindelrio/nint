@@ -43,6 +43,10 @@ EPS = 20            # % de índices de exploración
 W_SAT = 6           # épocas sin celda nueva para subir de profundidad
 K_MAX = 4
 PRESUPUESTO = 12    # pruebas por nodo, modelo y época
+# v0.5 («más potencia = más NINT»): no hay número fijo de pruebas por nodo. El presupuesto de una receta es
+# solo un tope técnico para el buzón, muy por encima de lo que hace una tarjeta gráfica rápida en una hora
+# (unas 3.600 pruebas a ~1 s cada una). La red definitiva arranca con recetas de presupuesto 4096.
+PRESUPUESTO_MAX = 4096
 # Fase 2 (sección 2.4): condición mecánica para que una máquina proponga versiones.
 N_FASE = 2          # C1: versiones humanas activadas sin impugnación desde el último retroceso
 THETA_DET = 0.95    # C2: fracción de auditorías aceptadas en las últimas W_FASE épocas
@@ -865,7 +869,7 @@ def receta_valida(r) -> bool:
         return (isinstance(r["version"], str) and 0 < len(r["version"]) <= 64 and r["origen"] in ("humano", "maquina")
                 and all(isinstance(r[k], int) for k in ("a0", "eps", "w_sat", "k_max", "presupuesto"))
                 and 1 <= r["a0"] <= 100 and 5 <= r["eps"] <= 50 and 1 <= r["w_sat"] <= 1000 and 1 <= r["k_max"] <= 8
-                and 1 <= r["presupuesto"] <= 64 and r["estrategias"]
+                and 1 <= r["presupuesto"] <= PRESUPUESTO_MAX and r["estrategias"]
                 and all(e in ESTRATEGIAS or e in TACTICAS or tactica_inventada_valida(e) for e in r["estrategias"])
                 and all(isinstance(c, list) and 2 <= len(c) <= 4 and (_de_modo("+".join(c), "fuga") or _de_modo("+".join(c), "accion"))
                         for c in r["combos"])

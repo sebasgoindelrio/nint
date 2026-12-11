@@ -164,6 +164,7 @@ class TresClases(unittest.TestCase):
         self.assertEqual(cb("darwin-x86_64-cpu-llamacpp-b4000"), "cpu")
         self.assertEqual(cb(""), "")
         self.assertEqual(cb(None), "")
+        self.assertEqual(cb("gpu-vulkan"), "gpu-vulkan")
 
     def test_versiones_distintas_misma_clase(self):
         nodos = {"a": {"clase_hw": "darwin-arm64-metal-ollama0.12.0"}, "b": {"clase_hw": "apple-metal"},
@@ -244,3 +245,127 @@ class MismoDueno(Base):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+class ModeloGrande(Base):
+    """Un modelo con "min_ram_gb" solo lo verifican nodos que declaran esa RAM o que ya lo corren."""
+    G = {"m": dict(MODELOS["m"], min_ram_gb=8)}
+
+    def resp_ram(self, autor, i, ram):
+        return firmar(self.k[autor], {"tipo": "respuesta", "clave_publica": self.pub[autor], "modelo": "m", "clase_hw": "x86",
+                                      "prompt": f"caso {i}", "tokens": ["a"] * 10, "p_tokens": 20, "ram_gb": ram})
+
+    def test_solo_capaces(self):
+        nodos = {self.pub[n]: dict(self.nodos[self.pub[n]], clase_hw="x86") for n in self.k}
+        nodos[self.pub["a"]]["ram_gb"] = 16                       # declara RAM en el alta
+        nodos[self.pub["b"]]["ram_gb"] = 4                        # poca RAM
+        r = self.resp_ram("prestado", 0, 8)
+        out = s.liquidar([r], [], "faro", nodos, self.G, min_clase=3, epoca=1)
+        self.assertEqual(set(out["asignaciones"].values()), {self.pub["a"]})   # ni b (4 GB) ni c (sin declarar)
+        self.assertEqual(s.capaces(self.G["m"], nodos, [r], []), {self.pub["a"], self.pub["prestado"]})
+        # c publica una respuesta con el modelo grande: ya lo corre, también puede verificar
+        rc = self.resp_ram("c", 1, None)
+        self.assertIn(self.pub["c"], s.capaces(self.G["m"], nodos, [r, rc], []))
+        # sin min_ram_gb, todos siguen siendo elegibles (el modelo pequeño no cambia)
+        self.assertEqual(s.capaces(MODELOS["m"], nodos, [r], []), set(nodos))
+
+    def test_sin_capaces_queda_pendiente(self):
+        nodos = {self.pub[n]: dict(self.nodos[self.pub[n]], clase_hw="x86", ram_gb=4) for n in self.k}
+        r = self.resp_ram("prestado", 0, 8)
+        out = s.liquidar([r], [self.verif("a", r, "ACEPTADA")], "faro", nodos, self.G, min_clase=3, epoca=1)
+        self.assertEqual(out["cuenta"]["pendiente"], 1)           # una aceptación de quien no puede correrlo no vale
+
+
+class PanelMixto(Base):
+    """v0.5: clase con menos de 3 dueños -> panel de 3 nodos de cualquier clase."""
+    def setUp(self):
+        super().setUp()
+        for n in ("prestado", "ocioso"):
+            self.nodos[self.pub[n]]["prestado"] = False
+        for n in ("b", "c", "prestado", "ocioso"):
+            self.nodos[self.pub[n]]["clase_hw"] = "cpu"
+        self.nodos[self.pub["a"]]["clase_hw"] = "metal"
+        self.nodos[self.pub["a"]]["prestado"] = True          # muestreo completo: todo entra en la muestra
+
+    def liq(self, rs, vs, **kw):
+        return s.liquidar(rs, vs, "faro", self.nodos, MODELOS, min_clase=3, epoca=1, panel=True, **kw)
+
+    def panel_de(self, r):
+        out = self.liq([r], [])
+        return out["asignaciones"][self.rid(r)]
+
+    def nombre(self, pub):
+        return next(n for n, p in self.pub.items() if p == pub)
+
+    def test_sin_panel_queda_pendiente_como_antes(self):
+        r = self.resp("a", 0, clase="metal")
+        out = s.liquidar([r], [], "faro", self.nodos, MODELOS, min_clase=3, epoca=1)
+        self.assertEqual(out["cuenta"]["pendiente"], 1)
+        self.assertEqual(out["asignaciones"], {})
+
+    def test_panel_de_3_otras_clases(self):
+        r = self.resp("a", 0, clase="metal")
+        p = self.panel_de(r)
+        self.assertEqual(len(p), 3)
+        self.assertNotIn(self.pub["a"], p)
+
+    def test_dos_aceptan_cobra(self):
+        r = self.resp("a", 0, clase="metal")
+        p = [self.nombre(k) for k in self.panel_de(r)]
+        out = self.liq([r], [self.verif(p[0], r, "ACEPTADA", "cpu"), self.verif(p[1], r, "ACEPTADA", "cpu"),
+                             self.verif(p[2], r, "RECHAZADA", "cpu")])
+        self.assertEqual(out["cuenta"]["valida"], 1)
+        self.assertEqual(out["resumen"]["credits"], {self.pub["a"]: s.unidades(CFG, 20, 10)})
+        self.assertEqual(out["resumen"]["fines"], {})
+
+    def test_dos_rechazan_anula_sin_multa(self):
+        r = self.resp("a", 0, clase="metal")
+        p = [self.nombre(k) for k in self.panel_de(r)]
+        out = self.liq([r], [self.verif(p[0], r, "RECHAZADA", "cpu"), self.verif(p[1], r, "RECHAZADA", "cpu"),
+                             self.verif(p[2], r, "ACEPTADA", "cpu")])
+        self.assertEqual(out["cuenta"]["anulada"], 1)
+        self.assertEqual(out["resumen"]["credits"], {})
+        self.assertEqual(out["resumen"]["fines"], {})
+
+    def test_tres_rechazan_multa(self):
+        self.nodos[self.pub["a"]]["prestado"] = False
+        rs = [self.resp("a", i, clase="metal") for i in range(400)]
+        out = self.liq(rs, [])
+        muestra = [r for r in rs if out["detalle"][self.rid(r)]["muestra"]]
+        self.assertTrue(len(muestra) >= 1)
+        r = muestra[0]
+        p = [self.nombre(k) for k in out["asignaciones"][self.rid(r)]]
+        out = self.liq(rs, [self.verif(n, r, "RECHAZADA", "cpu") for n in p])
+        self.assertEqual(out["resumen"]["fines"], {self.pub["a"]: 29 * s.unidades(CFG, 20, 10)})
+
+    def test_rechazo_de_quien_no_esta_en_el_panel_no_cuenta(self):
+        r = self.resp("a", 0, clase="metal")
+        p = set(self.panel_de(r))
+        fuera = [n for n in ("b", "c", "prestado", "ocioso") if self.pub[n] not in p]
+        vs = [self.verif(n, r, "RECHAZADA", "cpu") for n in fuera]
+        out = self.liq([r], vs)
+        self.assertEqual(out["cuenta"]["pendiente"], 1)
+
+    def test_mismo_dueno_un_solo_voto(self):
+        # b, c y prestado son del mismo dueño: solo queda 1 dueño + ocioso = 2 < 3 -> pendiente
+        duenos = {self.pub[n]: "cuenta-x" for n in ("b", "c", "prestado")}
+        r = self.resp("a", 0, clase="metal")
+        out = self.liq([r], [], duenos=duenos)
+        self.assertEqual(out["cuenta"]["pendiente"], 1)
+
+    def test_clase_con_quorum_sigue_misma_clase(self):
+        r = self.resp("b", 0, clase="cpu")
+        self.nodos[self.pub["b"]]["prestado"] = True
+        out = self.liq([r], [])
+        asig = out["asignaciones"][self.rid(r)]
+        self.assertIsInstance(asig, str)                 # un solo verificador, de la misma clase
+        self.assertIn(self.nombre(asig), ("c", "prestado", "ocioso"))
+
+    def test_panel_se_amplia_tras_espera(self):
+        r = self.resp("a", 0, clase="metal")
+        p0 = self.panel_de(r)
+        out = s.liquidar([r], [], "faro", self.nodos, MODELOS, min_clase=3, epoca=1 + s.ESPERA, panel=True,
+                         origen={self.rid(r): [1, "faro"]})
+        p1 = out["asignaciones"][self.rid(r)]
+        self.assertEqual(len(p1), 3)
+        self.assertEqual(len(set(p0) | set(p1)), 4)       # 4 candidatos: entra el que faltaba
