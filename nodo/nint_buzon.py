@@ -5,7 +5,7 @@ firmados y descargan los de los demás. El buzón no puede falsificar nada: todo
 firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar las firmas.
 
   GET  /instalar.sh                  instalador de un nodo (y /archivos/<nombre> para sus ficheros)
-  GET  /v1/red                       red, nodos aprobados (clave -> nombre) y modelos
+  GET  /v1/red                       red, nodos aprobados (clave -> nombre), modelos y "nuevos_7d" (admitidos en 7 días)
   POST /v1/alta                      {"clave_publica","clase_hw","hora","firma"}  (firmado por esa clave)
   GET  /v1/alta/<clave>              {"estado": "aprobada" | "pendiente" | "desconocida"}; si aprobada, "orden" (número
                                      de nodo fundador: 1 = el primero) y "total"
@@ -115,7 +115,7 @@ class Buzon:
         return {"network": red.get("network"), "chain_id": red.get("chain_id"),
                 "nodos": {k: nombres.get(k, k[:16]) for k in sorted(nodos)},
                 "modelos": leer_json(Path(self.conf["modelos"]), {}).get("modelos", []),
-                "modelos_laboratorio": self.modelos_laboratorio()}
+                "modelos_laboratorio": self.modelos_laboratorio(), "nuevos_7d": self.nuevos_7d()}
 
     def modelos_laboratorio(self) -> list:
         """Modelos de laboratorios con trabajo abierto en la última época liquidada (se auditan enteros)."""
@@ -389,7 +389,7 @@ class Buzon:
         cache = getattr(self, "_orden", None)
         if cache and cache[0] == (hechas[-1] if hechas else 0):
             return cache[1]
-        ep, orden = self.epocas(), {}
+        ep, orden, altas_hora = self.epocas(), {}, []
         nombres = list(leer_json(Path(self.conf["red"]), {}).get("nodes", {}))
         for n in hechas:
             lista = leer_json(ep / str(n) / "nodos.json", {}) or {}
@@ -408,10 +408,24 @@ class Buzon:
             pos = lambda k: (nombres.index(k) if k in nombres else len(nombres), horas.get(k, ""), k)
             for k in sorted(nuevas, key=pos):
                 orden[k] = len(orden) + 1
+            if n != hechas[0]:   # los del génesis no cuentan como nuevos
+                try:
+                    hora = (ep / str(n) / "LIQUIDADA").stat().st_mtime
+                except OSError:
+                    hora = 0
+                altas_hora.extend([hora] * len(nuevas))
         for k in sorted(k for k in leer_json(Path(self.conf["nodos"]), {}) if k not in orden):   # aún sin época liquidada
             orden[k] = len(orden) + 1
         self._orden = (hechas[-1] if hechas else 0, orden)
+        self._altas_hora = altas_hora
         return orden
+
+    def nuevos_7d(self) -> int:
+        """Nodos admitidos en épocas liquidadas en los últimos 7 días (sin contar los del génesis)."""
+        if self.epocas() is None:
+            return 0
+        self.orden_alta()
+        return sum(1 for h in getattr(self, "_altas_hora", []) if h >= time.time() - 7 * 86400)
 
     def estado_alta(self, k: str) -> dict:
         if k in self.red()["nodos"]:

@@ -71,6 +71,11 @@ class Buzon(unittest.TestCase):
         self.assertEqual([x.get("orden") for x in o], [2, 1, 4, 3, 5])   # génesis por red.json, luego por hora del alta
         self.assertEqual(o[0]["total"], 5)
         self.assertEqual(self.b.estado_alta("ab" * 32)["estado"], "desconocida")
+        self.assertEqual(self.b.red()["nuevos_7d"], 2)   # los 2 admitidos en la época 2 (no los del génesis)
+        import os
+        os.utime(self.d / "epocas" / "2" / "LIQUIDADA", (0, time.time() - 8 * 86400))
+        self.b._orden = None
+        self.assertEqual(self.b.red()["nuevos_7d"], 0)
 
     def test_reclamo2_en_buzon(self):
         r = R.reclamo_para_cuenta(R.codigo_reclamo(self.k[2], CHAIN), CUENTA, CHAIN)
