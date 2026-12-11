@@ -119,6 +119,8 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 					Permit   string `json:"permit,omitempty"`
 				} `json:"claims"`
 				Delegations []NodeDelegation `json:"delegations"`
+				// Cambio del comité certificador, aprobado por el comité actual al firmar esta época.
+				CommitteeUpdate *CommitteeUpdate `json:"committee_update"`
 				EscalationRequests  []EscalationRequest  `json:"escalation_requests"`
 				EscalationDecisions []EscalationDecision `json:"escalation_decisions"`
 				TreasuryProposals   []TreasuryProposal   `json:"treasury_proposals"`
@@ -289,6 +291,13 @@ func (e Engine) Apply(ctx sdk.Context, packet CertifiedExport) error {
 	}
 	if err := e.applyTreasury(cache, uint64(checkpoint.Height), summary.TreasuryProposals, summary.TreasuryVotes); err != nil {
 		return err
+	}
+	if summary.CommitteeUpdate != nil {
+		if err := e.updateCommittee(cache, *summary.CommitteeUpdate); err != nil {
+			return err
+		}
+		cache.EventManager().EmitEvent(sdk.NewEvent("nint_committee_updated",
+			sdk.NewAttribute("threshold", fmt.Sprint(summary.CommitteeUpdate.Threshold))))
 	}
 	next, err := json.Marshal(checkpoint.Head)
 	if err != nil {

@@ -17,7 +17,7 @@ Cada época solo paga registros que no entraron en épocas anteriores (incluidos
 quien firma usa SU copia de la época anterior, no la que le pasan, para que nadie cobre dos veces.
   nint_epoca.py juntar --epoca DIR
 """
-import argparse, getpass, hashlib, json, os, sys
+import argparse, getpass, hashlib, json, os, re, sys
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -77,14 +77,17 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               forzadas=frozenset(), reclamos=(), emision: dict | None = None, hora: int | None = None,
               escaladas: dict | None = None, tesoreria: dict | None = None, trabajos: list | None = None,
               generador: bool = False, receta_siguiente: dict | None = None, motor: dict | None = None,
-              corta: bool = False, referidos=(), textos_ia: dict | None = None, min_clase: int = 1, retencion: dict | None = None):
+              corta: bool = False, referidos=(), textos_ia: dict | None = None, min_clase: int = 1, retencion: dict | None = None,
+              comite: dict | None = None):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
     escaladas = {"entradas": pedidos y votos firmados, "pesos": salida de `nintred pesos`, "chain_id"}
     (None: sin escaladas, como la red de prueba).
     min_clase >= 2 activa la v0.4.3 (quórum de clase, verificador sorteado, retención); retencion =
-    {"origen", "retenidas", "asignaciones"} de la época anterior."""
+    {"origen", "retenidas", "asignaciones"} de la época anterior.
+    comite = {"committee": [claves], "threshold": n} ("comite_nuevo" de red.json): cambio del comité que
+    entra en la primera época que aún no lo lleve; la certifica el comité actual y vale desde la siguiente."""
     retencion = retencion or {}
     retenidas = frozenset(retencion.get("retenidas", []))
     abiertas = frozenset(forzadas) | retenidas
@@ -175,6 +178,13 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
         resumen["claims"] = [dict({"node": r["nodo"], "account": r["cuenta"], "proof": r["prueba"]},
                                   **({"claim_key": r["llave"], "permit": r["permiso"]} if r.get("tipo") == "reclamo2" else {}))
                              for r in reclamos]
+    if comite:   # cambio de comité: una sola vez (las épocas siguientes ya lo traen en su historia)
+        cu = {"committee": list(comite["committee"]), "threshold": int(comite["threshold"])}
+        if not (2 <= cu["threshold"] <= len(cu["committee"]) <= 21 and len(set(cu["committee"])) == len(cu["committee"])
+                and all(isinstance(k, str) and re.fullmatch(r"[0-9a-f]{64}", k) for k in cu["committee"])):
+            raise ValueError("comite_nuevo no válido")
+        if all(r.get("committee_update") != cu for r in resultados_prev):
+            resumen["committee_update"] = cu
     if referidos:   # la cadena registra al invitador (antes del pago de esta época)
         resumen["referrals"] = [{"node": r["nodo"], "inviter": r["invitador"], "sig": r["firma"]} for r in referidos]
     liq["pendientes"] = sorted(rid for rid, e in liq["detalle"].items() if e["decision"] == "pendiente")
@@ -727,7 +737,8 @@ def main():
                                             json.loads(Path(a.motor).read_text()) if a.motor else None,
                                             bool(red_conf.get("liquidacion_corta")), referidos,
                                             json.loads(Path(a.textos_ia).read_text()).get("textos") if a.textos_ia else None,
-                                            int(red_conf.get("min_clase", 1)), ret)
+                                            int(red_conf.get("min_clase", 1)), ret,
+                                            comite=red_conf.get("comite_nuevo"))
         out = Path(a.salida); out.mkdir(parents=True, exist_ok=True)
         (out / "registros.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in registros))
         (out / "nodos.json").write_text(json.dumps(nodos, indent=1))
@@ -805,7 +816,8 @@ def main():
                                                    reclamos, emision, hora, escaladas, tesoreria, trabajos,
                                                    bool(red_conf.get("generador")), receta_propuesta(export),
                                                    motor_propuesto(export), bool(red_conf.get("liquidacion_corta")),
-                                                   referidos, textos_propuestos(export), int(red_conf.get("min_clase", 1)), ret)
+                                                   referidos, textos_propuestos(export), int(red_conf.get("min_clase", 1)), ret,
+                                                   comite=red_conf.get("comite_nuevo"))
         except ValueError as e:
             sys.exit(f"NO FIRMO: {e}")
         if canonical(export2) != canonical(export) or canonical(checkpoint2) != canonical(checkpoint):

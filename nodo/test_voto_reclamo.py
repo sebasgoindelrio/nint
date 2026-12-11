@@ -124,3 +124,17 @@ class Buzon(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Comite(unittest.TestCase):
+    def test_cambio_de_comite_una_vez(self):
+        cu = {"committee": ["a" * 64, "b" * 64, "c" * 64], "threshold": 2}
+        modelos = {"modelos": []}
+        e1, _, _ = E.construir("t", None, [], {}, modelos, comite=cu)
+        self.assertEqual(e1["result"]["epochs"][-1]["committee_update"], cu)
+        e2, _, _ = E.construir("t", {"epochs": e1["epochs"], "result": e1["result"]}, [], {}, modelos, comite=cu)
+        self.assertNotIn("committee_update", e2["result"]["epochs"][-1])
+        for malo in ({"committee": ["a" * 64], "threshold": 2}, {"committee": ["a" * 64, "a" * 64], "threshold": 2},
+                     {"committee": ["x"] * 2, "threshold": 2}, dict(cu, threshold=1)):
+            with self.assertRaises(ValueError):
+                E.construir("t", None, [], {}, modelos, comite=malo)
