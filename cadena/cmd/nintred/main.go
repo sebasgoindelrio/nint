@@ -6,6 +6,7 @@
 //	nintred generador --home DIR --epoca N [--rpc-port P]   (versión del generador activa y última humana)
 //	nintred software --home DIR --epoca N [--rpc-port P]    (motor de inferencia activo y versiones de la app)
 //	nintred identidad --home DIR     (red con varios validadores: claves públicas que este equipo aporta)
+//	nintred api --rpc-port P --api-port A   (API REST para monederos junto a un nodo en marcha; no toca la cadena)
 //
 // Red con varios validadores: red.json lleva además "genesis_time" (RFC 3339, igual para todos),
 // "validators": [{"name","pub_key" (ed25519 en base64),"power"}], "accounts": {"relayer": "cosmos1…",
@@ -47,7 +48,6 @@ import (
 	rpc "github.com/cometbft/cometbft/rpc/client/http"
 	cmttypes "github.com/cometbft/cometbft/types"
 	dbm "github.com/cosmos/cosmos-db"
-	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/server"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -83,7 +83,7 @@ type validatorConfig struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "uso: nintred run|settle|status|identidad|pesos ...")
+		fmt.Fprintln(os.Stderr, "uso: nintred run|settle|status|identidad|pesos|api ...")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
@@ -94,7 +94,7 @@ func main() {
 	apiPort := fs.Int("api-port", 0, "con run: API REST para monederos (Keplr) en 127.0.0.1; 0 = apagada")
 	epoca := fs.Uint64("epoca", 0, "con generador: época de la que se pregunta la versión activa")
 	_ = fs.Parse(os.Args[2:])
-	if *home == "" {
+	if *home == "" && os.Args[1] != "api" {
 		fmt.Fprintln(os.Stderr, "--home es obligatorio")
 		os.Exit(2)
 	}
@@ -110,6 +110,8 @@ func main() {
 		err = status(ctx, *home, *port)
 	case "identidad":
 		err = identidad(*home)
+	case "api":
+		err = walletAPI(ctx, *port, *apiPort)
 	case "pesos":
 		err = pesos(ctx, *home, *config, *port)
 	case "generador":
@@ -365,10 +367,7 @@ func run(ctx context.Context, home, configPath string, port, apiPort int) error 
 		if err != nil {
 			return err
 		}
-		clientCtx := client.Context{}.WithClient(rpcClient).WithCodec(app.Codec).
-			WithInterfaceRegistry(app.Codec.InterfaceRegistry()).WithTxConfig(app.TxConfig).
-			WithChainID(c.ChainID).WithBroadcastMode("sync")
-		h, err := app.WalletAPIHandler(ctx, clientCtx)
+		h, err := nint.WalletAPIHandler(ctx, nint.ClientContext(rpcClient, c.ChainID))
 		if err != nil {
 			return err
 		}
@@ -642,6 +641,31 @@ func readPairs(b []byte, out map[string][]byte) error {
 			}
 		}
 		out[string(k)] = v
+	}
+	return nil
+}
+
+// walletAPI sirve la API para monederos junto a un nodo que ya está en marcha (no toca la cadena).
+func walletAPI(ctx context.Context, port, apiPort int) error {
+	if apiPort <= 0 {
+		return errors.New("--api-port es obligatorio")
+	}
+	rpcClient, err := rpc.New(fmt.Sprintf("http://127.0.0.1:%d", port), "/websocket")
+	if err != nil {
+		return err
+	}
+	st, err := rpcClient.Status(ctx)
+	if err != nil {
+		return err
+	}
+	h, err := nint.WalletAPIHandler(ctx, nint.ClientContext(rpcClient, st.NodeInfo.Network))
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", apiPort), Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	go func() { <-ctx.Done(); _ = srv.Close() }()
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
 	}
 	return nil
 }
