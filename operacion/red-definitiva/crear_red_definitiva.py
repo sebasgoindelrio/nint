@@ -4,9 +4,12 @@ Uso:
   python3 crear_red_definitiva.py plantilla.json identidad1.json identidad2.json ... \
       --hora 2026-12-17T11:00:00Z > red-definitiva.json
 
-- plantilla.json: lo común (chain_id, network, committee, threshold, nodes, accounts, policy, nintred).
+- plantilla.json: lo común (chain_id, network, committee = claves del servidor de NINT, nodes, accounts, policy, nintred).
 - identidadN.json: lo que publica cada servidor del kit en http://IP/identidad.json
-  (pub_key, node_id, ip). Cada uno pasa a "validators" con poder 10 y a "peers" (node_id@ip:26656).
+  (pub_key, node_id, ip, firmante). Cada uno pasa a "validators" con poder 10 y a "peers" (node_id@ip:26656).
+  Su "firmante" (clave del firmante automático del kit) entra en el comité que certifica las épocas,
+  junto a las claves de la plantilla (el servidor de NINT). El umbral es la mayoría del comité: nadie
+  certifica solo y ningún equipo concreto (ni el Mac de nadie) hace falta para cerrar una época.
 - --hora: genesis_time en UTC (RFC 3339). Todos los validadores escriben el mismo génesis con ella.
 
 Comprueba lo que hace fallar el arranque (lo encontró el ensayo con 4 validadores del 12 dic 2026):
@@ -25,7 +28,7 @@ def bech32_ok(a):
 def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P):
     red = json.loads(json.dumps(plantilla))
     errores = []
-    for campo in ("chain_id", "network", "committee", "threshold", "nodes", "accounts", "policy"):
+    for campo in ("chain_id", "network", "committee", "nodes", "accounts", "policy"):
         if not red.get(campo):
             errores.append("falta " + campo)
     try:
@@ -34,6 +37,7 @@ def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P):
         errores.append("hora en formato 2026-12-17T11:00:00Z (UTC)")
         t = None
     vals, peers, vistas = [], [], set()
+    comite = [k for k in (red.get("committee") or [])]
     for i, d in enumerate(identidades):
         pub, nid, ip = d.get("pub_key", ""), d.get("node_id", ""), d.get("ip", "")
         nombre = d.get("nombre") or f"validador-{i + 1}"
@@ -50,6 +54,13 @@ def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P):
         if pub in vistas or nid in vistas:
             errores.append(f"{nombre}: validador repetido")
         vistas.update((pub, nid))
+        fir = d.get("firmante", "")
+        if not re.fullmatch(r"[0-9a-f]{64}", fir or ""):
+            errores.append(f"{nombre}: falta la clave del firmante (kit v3)")
+        elif fir in comite:
+            errores.append(f"{nombre}: firmante repetido")
+        else:
+            comite.append(fir)
         vals.append({"name": nombre, "pub_key": pub, "power": PODER})
         peers.append(f"{nid}@{ip}:{puerto}")
     if len(vals) < minimo:
@@ -68,6 +79,8 @@ def crear(plantilla, identidades, hora, minimo=4, puerto=PUERTO_P2P):
         errores.append("nintred: url en https://nint.ch/ y sha256 de 64 hex")
     if errores:
         raise ValueError("\n".join(errores))
+    red["committee"] = comite
+    red["threshold"] = len(comite) // 2 + 1
     red.pop("p2p_listen", None)  # cada validador escucha en 0.0.0.0:26656 (lo pone nintred)
     red["genesis_time"] = t.strftime("%Y-%m-%dT%H:%M:%SZ")
     red["validators"] = vals

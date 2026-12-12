@@ -38,7 +38,7 @@ def main():
         h = f"{base}/v{i}"
         os.makedirs(h)
         d = json.loads(subprocess.check_output([nintred, "identidad", "--home", h]))
-        d.update(ip="127.0.0.1", nombre=f"val{i}")
+        d.update(ip="127.0.0.1", nombre=f"val{i}", firmante=os.urandom(32).hex())  # en el kit: clave del firmante automático
         ids.append(d)
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives import serialization as s
