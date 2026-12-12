@@ -35,7 +35,7 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   POST /v1/delegacion                {"tipo":"delegacion","node","delegado","hora","sig"}: quién vota por mí si no voto
   GET  /v1/delegacion/<clave>        {"estado": "hecho" | "pendiente" | "ninguno", "delegado"}
   GET  /v1/votaciones?nodo=<clave>   votaciones abiertas en palabras simples, recuento aproximado y mi voto
-  GET  /v1/invitados/<clave>         {"total","segundo_nivel","entradas":[{"hora","trabajando","ultima_vez"}]}: quién entró
+  GET  /v1/invitados/<clave>         {"total","segundo_nivel","entradas":[{"id","hora","trabajando","ultima_vez"}]}: quién entró
                                      con su código (sin claves) y si sigue trabajando
   GET  /v1/saldo/<clave>             NINT del nodo: saldo, recibido por su trabajo, depósito propio y de arranque
   GET  /v1/motor                     motor de inferencia activo, versiones candidatas y sus votaciones
@@ -537,7 +537,9 @@ class Buzon:
         entradas = []
         for x in sorted(directos, key=lambda x: self._entrada.get(x, 0), reverse=True)[:50]:
             n = ultima.get(x)
-            entradas.append({"hora": fmt(self._entrada.get(x, 0)), "trabajando": n is not None and n >= desde,
+            # "id": señal fija de ese invitado para que la web le ponga un apodo; no deja sacar su clave
+            entradas.append({"id": hashlib.sha256(f"invitado:{k}:{x}".encode()).hexdigest()[:12],
+                             "hora": fmt(self._entrada.get(x, 0)), "trabajando": n is not None and n >= desde,
                              "ultima_vez": fmt(self.hora_de_epoca(n)) if n is not None else None})
         return 200, {"total": len(directos), "segundo_nivel": segundo, "entradas": entradas}
 

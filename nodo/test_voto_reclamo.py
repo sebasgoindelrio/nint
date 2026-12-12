@@ -86,6 +86,9 @@ class Buzon(unittest.TestCase):
         self.assertEqual([e["trabajando"] for e in inv["entradas"]], [False, True])   # el 2 entró a las 11, el 3 a las 10
         self.assertTrue(inv["entradas"][1]["ultima_vez"].endswith(":00:00Z"))
         self.assertNotIn(self.pub[3], json.dumps(inv))   # nunca se dan claves
+        ids = [e["id"] for e in inv["entradas"]]
+        self.assertEqual(len(set(ids)), 2)
+        self.assertEqual(ids, [e["id"] for e in self.b.invitados(self.pub[0])[1]["entradas"]])   # fijos entre visitas
         self.assertEqual(self.b.invitados("ab" * 32)[0], 404)
         self.assertEqual(self.b.estado_alta("ab" * 32)["estado"], "desconocida")
         self.assertEqual(self.b.red()["nuevos_7d"], 2)   # los 2 admitidos en la época 2 (no los del génesis)
