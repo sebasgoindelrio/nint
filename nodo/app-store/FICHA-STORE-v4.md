@@ -22,7 +22,7 @@ A small window shows what your node is doing and lets you pause it with one clic
 What the app does on your PC, exactly:
 • It starts when you sign in to Windows and works in the background. Pause it from the window, or turn it off in Settings > Apps > Startup.
 • Its program only changes through Microsoft Store updates. It never downloads or runs code from the network: the network only sends data (the tests, the list of open models and their checksums).
-• Lend memory (on by default; the app tells you the first time and you can turn it off with one click): when the network asks, part of your PC's free memory helps run open models that are too big for one computer. It stops by itself when you need the memory, on low battery or when NINT is paused.
+• Lend memory (on by default; you can turn it off in Settings with one click): when the network asks, part of your PC's free memory helps run open models that are too big for one computer. It stops by itself when you need the memory, on low battery or when NINT is paused.
 • It is a normal desktop app (full trust, like most desktop apps), not a sandboxed one. It keeps its files in its own folder, and its source code is public: https://github.com/nint-node/nint
 
 No account, no personal data, no payments. Recommended: 8 GB of RAM and about 3 GB of free disk space. The AI model (about 1 GB) downloads the first time.
@@ -57,7 +57,7 @@ Una ventana pequeña muestra lo que hace tu nodo y permite pausarlo con un clic.
 Qué hace la app en tu PC, exactamente:
 • Arranca al iniciar sesión en Windows y trabaja en segundo plano. Puedes pausarla desde la ventana o apagar el inicio en Configuración > Aplicaciones > Inicio.
 • Su programa solo cambia con las actualizaciones de la Microsoft Store. Nunca baja ni ejecuta código de la red: la red solo manda datos (las pruebas, la lista de modelos abiertos y sus huellas).
-• Prestar memoria (encendido por defecto; la app te lo dice la primera vez y lo apagas con un clic): cuando la red lo pide, parte de la memoria libre de tu PC ayuda a usar modelos abiertos que no caben en una sola computadora. Se para sola si necesitas la memoria, con batería baja o con NINT en pausa.
+• Prestar memoria (encendido por defecto; lo apagas en Ajustes con un clic): cuando la red lo pide, parte de la memoria libre de tu PC ayuda a usar modelos abiertos que no caben en una sola computadora. Se para sola si necesitas la memoria, con batería baja o con NINT en pausa.
 • Es una app de escritorio normal (de confianza total, como la mayoría), no una app aislada. Guarda sus ficheros en su propia carpeta, y su código es público: https://github.com/nint-node/nint
 
 Sin cuenta, sin datos personales, sin pagos. Recomendado: 8 GB de RAM y unos 3 GB libres en disco. El modelo de IA (alrededor de 1 GB) se descarga la primera vez.

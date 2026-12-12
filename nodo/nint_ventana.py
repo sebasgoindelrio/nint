@@ -678,12 +678,8 @@ def ventana(P):
                 w["aviso_btn"].pack_forget()
         else:
             w["aviso"].config(bg=NEGRO); w["aviso_txt"].pack_forget(); w["aviso_btn"].pack_forget()
-        # Aviso de prestar memoria (encendido por defecto): una vez, hasta que se pulse Entendido o Apagar.
-        if getattr(P, "PUEDE_PRESTAR", False) and P.ajustes().get("prestar") and not P.ajustes().get("prestar_avisado"):
-            if not w["lend_q"].winfo_ismapped():
-                w["lend_q"].pack(fill="x", pady=(12, 0), after=w["lend_q_sitio"])
-        else:
-            w["lend_q"].pack_forget()
+        # Prestar memoria (encendido por defecto): ya no se pregunta en la ventana.
+        w["lend_q"].pack_forget()   # sin pregunta (Sebastian, 12 dic): se informa en la ficha y se apaga en Ajustes
         # Invitación.
         inv = e.get("invitacion") or {}
         if inv.get("estado") in ("hecho", "pendiente", "nadie"):
