@@ -27,6 +27,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -46,6 +47,7 @@ import (
 	rpc "github.com/cometbft/cometbft/rpc/client/http"
 	cmttypes "github.com/cometbft/cometbft/types"
 	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/server"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -89,6 +91,7 @@ func main() {
 	config := fs.String("config", "", "red.json")
 	packet := fs.String("packet", "", "paquete.json certificado")
 	port := fs.Int("rpc-port", 27757, "puerto RPC local")
+	apiPort := fs.Int("api-port", 0, "con run: API REST para monederos (Keplr) en 127.0.0.1; 0 = apagada")
 	epoca := fs.Uint64("epoca", 0, "con generador: época de la que se pregunta la versión activa")
 	_ = fs.Parse(os.Args[2:])
 	if *home == "" {
@@ -100,7 +103,7 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "run":
-		err = run(ctx, *home, *config, *port)
+		err = run(ctx, *home, *config, *port, *apiPort)
 	case "settle":
 		err = settle(ctx, *home, *packet, *port)
 	case "status":
@@ -221,7 +224,7 @@ func key(path string) (*secp256k1.PrivKey, error) {
 	return k, os.WriteFile(path, k.Key, 0o600)
 }
 
-func run(ctx context.Context, home, configPath string, port int) error {
+func run(ctx context.Context, home, configPath string, port, apiPort int) error {
 	c, err := loadConfig(home, configPath)
 	if err != nil {
 		return err
@@ -355,6 +358,22 @@ func run(ctx context.Context, home, configPath string, port int) error {
 			return err
 		}
 	}
+	// API para monederos: las consultas pasan por el RPC local del propio nodo.
+	var walletAPI *http.Server
+	if apiPort > 0 {
+		rpcClient, err := rpc.New(fmt.Sprintf("http://127.0.0.1:%d", port), "/websocket")
+		if err != nil {
+			return err
+		}
+		clientCtx := client.Context{}.WithClient(rpcClient).WithCodec(app.Codec).
+			WithInterfaceRegistry(app.Codec.InterfaceRegistry()).WithTxConfig(app.TxConfig).
+			WithChainID(c.ChainID).WithBroadcastMode("sync")
+		h, err := app.WalletAPIHandler(ctx, clientCtx)
+		if err != nil {
+			return err
+		}
+		walletAPI = &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", apiPort), Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	}
 	n, err := node.NewNodeWithContext(ctx, conf, pv, nodeKey, proxy.NewLocalClientCreator(server.NewCometABCIWrapper(app)),
 		node.DefaultGenesisDocProviderFunc(conf), cfg.DefaultDBProvider, node.DefaultMetricsProvider(conf.Instrumentation), cmtlog.NewNopLogger())
 	if err != nil {
@@ -364,6 +383,10 @@ func run(ctx context.Context, home, configPath string, port int) error {
 		return err
 	}
 	defer func() { _ = n.Stop(); n.Wait() }()
+	if walletAPI != nil {
+		go func() { _ = walletAPI.ListenAndServe() }()
+		defer walletAPI.Close()
+	}
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"chain_id": c.ChainID, "rpc": fmt.Sprintf("http://127.0.0.1:%d", port), "cuentas": labels})
 	<-ctx.Done()
 	return nil
