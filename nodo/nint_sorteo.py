@@ -164,7 +164,7 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     retenidas: respuestas válidas retenidas en épocas anteriores (v0.4.3);
     duenos: clave -> cuenta de cobro (ver duenos_de); None = sin regla de mismo dueño;
     panel: v0.5, una clase sin quórum se revisa con un panel mixto de 3 (ver arriba);
-    prestamos: papeles de préstamo ya validados (nint_prestamo.validos), solo en la red definitiva: la U de
+    prestamos: papeles y asignaciones de préstamo ya validados (nint_prestamo.validos), solo en la red definitiva: la U de
     una respuesta partida válida se reparte entre coordinador y prestadores. None = sin reparto (piloto)."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
