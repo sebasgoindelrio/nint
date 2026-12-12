@@ -35,7 +35,8 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   POST /v1/delegacion                {"tipo":"delegacion","node","delegado","hora","sig"}: quién vota por mí si no voto
   GET  /v1/delegacion/<clave>        {"estado": "hecho" | "pendiente" | "ninguno", "delegado"}
   GET  /v1/votaciones?nodo=<clave>   votaciones abiertas en palabras simples, recuento aproximado y mi voto
-  GET  /v1/invitados/<clave>         {"total","segundo_nivel","entradas":[{"hora"}]}: quién entró con su código (sin claves)
+  GET  /v1/invitados/<clave>         {"total","segundo_nivel","entradas":[{"id","hora","trabajando","ultima_vez"}]}: quién entró
+                                     con su código (sin claves) y si sigue trabajando
   GET  /v1/saldo/<clave>             NINT del nodo: saldo, recibido por su trabajo, depósito propio y de arranque
   GET  /v1/motor                     motor de inferencia activo, versiones candidatas y sus votaciones
   GET  /v1/hallazgos                 hallazgos más relevantes de las auditorías, en todos los idiomas del catálogo
@@ -62,6 +63,7 @@ from nint_nodo import canon, firma_valida   # noqa: E402
 MAX_CUERPO = 2 * 1024 * 1024
 MAX_PENDIENTES = 2000
 VOTACION_EPOCAS = 168      # = VotingEpochs de nint-cosmos/treasury_gov.go
+ACTIVO_EPOCAS = 24         # un invitado «sigue trabajando» si recibió algo en las últimas 24 épocas (un día)
 POR_MINUTO = 600           # peticiones por IP y minuto
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 EQUIPO_ID = re.compile(r"^[0-9a-f]{32}$")      # identificador al azar de una instalación (nint_copia)
@@ -547,17 +549,47 @@ class Buzon:
         return orden
 
     def invitados(self, k: str) -> tuple[int, dict]:
-        """Quién entró con el código de este nodo, sin claves: total, segundo nivel y la hora (redondeada a
-        la hora) a la que entró cada invitado directo, del más reciente al más antiguo (50 como mucho)."""
+        """Quién entró con el código de este nodo, sin claves: total, segundo nivel y, de cada invitado directo
+        (del más reciente al más antiguo, 50 como mucho), la hora (redondeada a la hora) a la que entró, si
+        sigue trabajando (recibió algo en las últimas ACTIVO_EPOCAS épocas liquidadas) y la última vez que
+        recibió algo. La red no sabe si alguien desinstaló la app: solo ve que su nodo deja de trabajar."""
         if not HEX64.match(k) or k not in self.red()["nodos"]:
             return 404, {"error": "ese nodo no está en la red"}
         self.orden_alta()
         nodos = leer_json(Path(self.conf["nodos"]), {})
         directos = [x for x, v in nodos.items() if isinstance(v, dict) and v.get("invitado_por") == k]
         segundo = sum(1 for v in nodos.values() if isinstance(v, dict) and v.get("invitado_por") in directos)
-        horas = sorted((self._entrada.get(x, 0) for x in directos), reverse=True)[:50]
+        ultima = self.ultima_epoca_con_trabajo(set(directos))
+        hechas = self.liquidadas()
+        desde = (hechas[-1] - ACTIVO_EPOCAS + 1) if hechas else 0
         fmt = lambda h: dt.datetime.fromtimestamp(h - h % 3600, dt.timezone.utc).strftime("%Y-%m-%dT%H:00:00Z")
-        return 200, {"total": len(directos), "segundo_nivel": segundo, "entradas": [{"hora": fmt(h)} for h in horas]}
+        entradas = []
+        for x in sorted(directos, key=lambda x: self._entrada.get(x, 0), reverse=True)[:50]:
+            n = ultima.get(x)
+            # "id": señal fija de ese invitado para que la web le ponga un apodo; no deja sacar su clave
+            entradas.append({"id": hashlib.sha256(f"invitado:{k}:{x}".encode()).hexdigest()[:12],
+                             "hora": fmt(self._entrada.get(x, 0)), "trabajando": n is not None and n >= desde,
+                             "ultima_vez": fmt(self.hora_de_epoca(n)) if n is not None else None})
+        return 200, {"total": len(directos), "segundo_nivel": segundo, "entradas": entradas}
+
+    def ultima_epoca_con_trabajo(self, claves: set) -> dict:
+        """clave -> última época liquidada en la que recibió algo por su trabajo (solo las claves pedidas)."""
+        out = {}
+        for r in self.resultados():
+            n = r.get("epoch")
+            if not isinstance(n, int):
+                continue
+            for c, v in (r.get("credits") or {}).items():
+                if c in claves and int(v) > 0 and n > out.get(c, -1):
+                    out[c] = n
+        return out
+
+    def hora_de_epoca(self, n: int) -> float:
+        """Cuándo se liquidó la época n (la marca LIQUIDADA); 0 si no se sabe."""
+        try:
+            return (self.epocas() / str(n) / "LIQUIDADA").stat().st_mtime
+        except (OSError, TypeError):
+            return 0
 
     def nuevos_7d(self) -> int:
         """Nodos admitidos en épocas liquidadas en los últimos 7 días (sin contar los del génesis)."""
