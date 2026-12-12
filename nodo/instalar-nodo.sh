@@ -8,7 +8,7 @@
 # en segundo plano y con baja prioridad. No pide contraseñas ni datos personales.
 # Desinstalar: bash ~/…/NINT-nodo/desinstalar.sh
 set -eu
-URL="${NINT_URL:-https://SERVIDOR-NINT}"
+URL="${NINT_URL:-https://nint.ch}"
 bajar() { curl -fsSL --proto =https "$@"; }
 MODELO="qwen2.5:1.5b-instruct"
 SO="$(uname -s)"
