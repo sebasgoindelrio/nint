@@ -6,7 +6,7 @@
 //	nintred generador --home DIR --epoca N [--rpc-port P]   (versión del generador activa y última humana)
 //	nintred software --home DIR --epoca N [--rpc-port P]    (motor de inferencia activo y versiones de la app)
 //	nintred identidad --home DIR     (red con varios validadores: claves públicas que este equipo aporta)
-//	nintred api --rpc-port P --api-port A   (API REST para monederos junto a un nodo en marcha; no toca la cadena)
+//	nintred api --rpc-port P --api-port A   (API REST para monederos y /rpc filtrado, junto a un nodo en marcha; no toca la cadena)
 //
 // Red con varios validadores: red.json lleva además "genesis_time" (RFC 3339, igual para todos),
 // "validators": [{"name","pub_key" (ed25519 en base64),"power"}], "accounts": {"relayer": "cosmos1…",
@@ -662,7 +662,15 @@ func walletAPI(ctx context.Context, port, apiPort int) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", apiPort), Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	rpcProxy, err := nint.RPCProxyHandler(fmt.Sprintf("http://127.0.0.1:%d", port))
+	if err != nil {
+		return err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/rpc", rpcProxy)
+	mux.Handle("/rpc/", rpcProxy)
+	mux.Handle("/", h)
+	srv := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", apiPort), Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err

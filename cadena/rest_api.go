@@ -1,9 +1,13 @@
 package settlement
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -88,6 +92,54 @@ func WalletAPIHandler(ctx context.Context, clientCtx client.Context) (http.Handl
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		mux.ServeHTTP(w, r)
+	}), nil
+}
+
+// RPCProxyHandler publica el RPC de CometBFT para monederos (Keplr lo usa para el estado del nodo y
+// para seguir sus transacciones) con el mismo límite por IP y sin las órdenes que envían
+// transacciones: los envíos van por la API REST, que tiene su propio límite.
+func RPCProxyHandler(rpcURL string) (http.Handler, error) {
+	target, err := url.Parse(rpcURL)
+	if err != nil {
+		return nil, err
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	limit := newRateLimit()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if !limit.allow(clientIP(r), false) {
+			http.Error(w, "demasiadas peticiones; prueba en un minuto", http.StatusTooManyRequests)
+			return
+		}
+		path := strings.TrimPrefix(r.URL.Path, "/rpc")
+		if path == "" {
+			path = "/"
+		}
+		if strings.Contains(strings.ToLower(path), "broadcast") || strings.Contains(strings.ToLower(path), "unsafe") {
+			http.Error(w, "envía las transacciones por /api", http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodPost {
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+			if err != nil {
+				http.Error(w, "petición demasiado grande", http.StatusRequestEntityTooLarge)
+				return
+			}
+			low := strings.ToLower(string(body))
+			if strings.Contains(low, "broadcast") || strings.Contains(low, "unsafe") || strings.Contains(low, "check_tx") {
+				http.Error(w, "envía las transacciones por /api", http.StatusForbidden)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.ContentLength = int64(len(body))
+		}
+		r.URL.Path = path
+		proxy.ServeHTTP(w, r)
 	}), nil
 }
 
