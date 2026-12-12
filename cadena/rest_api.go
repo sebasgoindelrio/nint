@@ -2,7 +2,11 @@ package settlement
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"strings"
+	"sync"
+	"time"
 
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cosmos/cosmos-sdk/client"
@@ -69,6 +73,7 @@ func WalletAPIHandler(ctx context.Context, clientCtx client.Context) (http.Handl
 	if err := cmtservice.RegisterServiceHandlerServer(ctx, mux, cmtservice.NewQueryServer(clientCtx, reg, query)); err != nil {
 		return nil, err
 	}
+	limit := newRateLimit()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
@@ -77,7 +82,66 @@ func WalletAPIHandler(ctx context.Context, clientCtx client.Context) (http.Handl
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if !limit.allow(clientIP(r), r.Method == http.MethodPost) {
+			http.Error(w, `{"code":8,"message":"demasiadas peticiones; prueba en un minuto"}`, http.StatusTooManyRequests)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		mux.ServeHTTP(w, r)
 	}), nil
+}
+
+// Límite por IP: enviar no cuesta comisión, así que sin límite cualquiera podría llenar los bloques.
+// Por minuto: 120 consultas y 10 envíos o simulaciones (POST). Lo normal en un monedero es mucho menos.
+const (
+	rateWindow   = time.Minute
+	rateReads    = 120
+	rateWrites   = 10
+	rateMaxPeers = 100000
+)
+
+type rateCount struct {
+	start         time.Time
+	reads, writes int
+}
+
+type rateLimit struct {
+	mu    sync.Mutex
+	peers map[string]*rateCount
+}
+
+func newRateLimit() *rateLimit { return &rateLimit{peers: map[string]*rateCount{}} }
+
+func (l *rateLimit) allow(ip string, write bool) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	c := l.peers[ip]
+	if c == nil || now.Sub(c.start) >= rateWindow {
+		if len(l.peers) >= rateMaxPeers {
+			l.peers = map[string]*rateCount{}
+		}
+		c = &rateCount{start: now}
+		l.peers[ip] = c
+	}
+	if write {
+		c.writes++
+		return c.writes <= rateWrites
+	}
+	c.reads++
+	return c.reads <= rateReads
+}
+
+// clientIP: la API escucha solo en 127.0.0.1 detrás del servidor web, que pone la IP real en
+// X-Forwarded-For (el último valor es el que añadió él).
+func clientIP(r *http.Request) string {
+	if f := r.Header.Get("X-Forwarded-For"); f != "" {
+		parts := strings.Split(f, ",")
+		return strings.TrimSpace(parts[len(parts)-1])
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
