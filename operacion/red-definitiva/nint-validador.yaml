@@ -1,0 +1,95 @@
+#cloud-config
+# NINT · validador de la red definitiva. Se pega entero en «Cloud config» al crear el servidor
+# (Hetzner: Ubuntu 24.04, CX22 o mayor). No hace falta abrir la Terminal.
+# 1. Baja nintred de nint.ch y comprueba su huella.
+# 2. Crea las claves del validador (se quedan en el servidor) y publica SOLO la parte pública en
+#    http://<IP>/identidad.json para que el equipo de NINT la recoja.
+# 3. Espera a que nint.ch publique red-definitiva.json con este validador dentro, baja el programa
+#    que esa configuración indica (si es otro) y arranca solo.
+#    Se reinicia solo si se cae y al reiniciar el servidor.
+# 4. (v3, 12 dic) Instala también el firmante automático del comité: cada 10 minutos recalcula las
+#    épocas y las firma si coinciden. Su clave pública va en identidad.json ("firmante") y entra en el
+#    comité de la red definitiva: así las épocas se cierran sin depender de ningún portátil.
+package_update: true
+packages:
+  - python3-venv
+write_files:
+  - path: /usr/local/sbin/nint-validador.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      BIN=/usr/local/bin/nintred
+      HOME_RED=/var/lib/nint-red
+      SHA=ec4a16d46cef78949d6bf86163b4463ab4f0e58e1a82d38e5e2e6c516eff77f1
+      URL=https://nint.ch/descargas/nintred-linux-amd64
+      if ! echo "$SHA  $BIN" | sha256sum -c --status 2>/dev/null; then
+        curl -fsSL "$URL" -o "$BIN.nuevo"
+        echo "$SHA  $BIN.nuevo" | sha256sum -c --status || { echo "huella de nintred distinta"; exit 1; }
+        install -m 0755 "$BIN.nuevo" "$BIN"; rm -f "$BIN.nuevo"
+      fi
+      mkdir -p "$HOME_RED" /var/www/identidad
+      "$BIN" identidad --home "$HOME_RED" > /var/www/identidad/identidad.json.tmp
+      IP=$(curl -fsS https://api.ipify.org || true)
+      python3 - "$IP" <<'PY'
+      import json, sys
+      d = json.load(open("/var/www/identidad/identidad.json.tmp"))
+      d["ip"] = sys.argv[1]
+      json.dump(d, open("/var/www/identidad/identidad.json", "w"))
+      PY
+      rm -f /var/www/identidad/identidad.json.tmp
+      # Firmante del comité (comprueba la firma del código de NINT antes de instalar nada).
+      FIRM=/root/.local/share/nint-firmante
+      if [ ! -f "$FIRM/clave.pem" ] || ! crontab -l 2>/dev/null | grep -q nint_firmante_red.py; then
+        curl -fsSL --proto =https https://nint.ch/instalar-firmante.sh -o /root/instalar-firmante.sh
+        HOME=/root NINT_URL=https://nint.ch bash /root/instalar-firmante.sh
+      fi
+      FPUB=$("$FIRM/venv/bin/python" -c "import sys; sys.path.insert(0, sys.argv[1]); import nint_epoca as E; from pathlib import Path; print(E.publica_hex(E.cargar_clave(Path(sys.argv[1]) / 'clave.pem')))" "$FIRM")
+      python3 - "$FPUB" <<'PY'
+      import json, sys
+      p = "/var/www/identidad/identidad.json"
+      d = json.load(open(p)); d["firmante"] = sys.argv[1]
+      json.dump(d, open(p + ".tmp", "w"))
+      PY
+      mv /var/www/identidad/identidad.json.tmp /var/www/identidad/identidad.json
+      PUB=$(python3 -c 'import json;print(json.load(open("/var/www/identidad/identidad.json"))["pub_key"])')
+      # Espera a la configuración de la red con este validador dentro.
+      until curl -fsSL https://nint.ch/descargas/red-definitiva.json -o "$HOME_RED/red.json.nuevo" \
+            && grep -q "$PUB" "$HOME_RED/red.json.nuevo"; do sleep 300; done
+      mv "$HOME_RED/red.json.nuevo" "$HOME_RED/red-config.json"
+      # El programa del arranque lo fija red-definitiva.json ("nintred": {"url", "sha256"}): todos los
+      # validadores arrancan con el mismo, aunque el servidor se creara con uno anterior.
+      read -r URL2 SHA2 < <(python3 -c 'import json;n=json.load(open("'"$HOME_RED"'/red-config.json")).get("nintred") or {};print(n.get("url",""),n.get("sha256",""))')
+      if [ -n "$SHA2" ] && ! echo "$SHA2  $BIN" | sha256sum -c --status 2>/dev/null; then
+        case "$URL2" in https://nint.ch/*) ;; *) echo "url de nintred no admitida"; exit 1;; esac
+        curl -fsSL "$URL2" -o "$BIN.nuevo"
+        echo "$SHA2  $BIN.nuevo" | sha256sum -c --status || { echo "huella de nintred distinta"; exit 1; }
+        install -m 0755 "$BIN.nuevo" "$BIN"; rm -f "$BIN.nuevo"
+      fi
+      exec "$BIN" run --home "$HOME_RED" --config "$HOME_RED/red-config.json"
+  - path: /etc/systemd/system/nint-validador.service
+    content: |
+      [Unit]
+      Description=NINT validador
+      After=network-online.target
+      Wants=network-online.target
+      [Service]
+      ExecStart=/usr/local/sbin/nint-validador.sh
+      Restart=always
+      RestartSec=30
+      [Install]
+      WantedBy=multi-user.target
+  - path: /etc/systemd/system/nint-identidad.service
+    content: |
+      [Unit]
+      Description=NINT: parte pública del validador en http://IP/identidad.json
+      After=network-online.target
+      [Service]
+      ExecStart=/usr/bin/python3 -m http.server 80 --directory /var/www/identidad
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - mkdir -p /var/www/identidad
+  - systemctl daemon-reload
+  - systemctl enable --now nint-validador.service nint-identidad.service
