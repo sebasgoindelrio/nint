@@ -7,7 +7,7 @@ Esta prueba usa Cosmos SDK v0.53.6 y los keepers reales de `x/auth` y
 go test -v -run TestCertifiedEpochIssuesTransferableNINTOnce ./...
 ```
 
-La prueba carga el cierre de la época 8 del piloto, comprueba la firma
+La prueba carga el cierre firmado de una época de ejemplo (época 8), comprueba la firma
 Ed25519 del coordinador y vincula el cierre al registro exportado y a la
 huella de la época 7. Se asignan las claves de auditoría a dos cuentas SDK
 de prueba. Se comprueba que un registro alterado no emite saldo, que el
@@ -33,8 +33,7 @@ mediante `cosmos.bank.v1beta1.MsgSend`. Las consultas leen el estado
 confirmado después de cada bloque.
 
 La prueba entrega y confirma los bloques directamente por ABCI. Esa prueba de BaseApp es distinta del ejecutable con CometBFT que se
-describe abajo. El soporte de wallets todavía queda pendiente. El registro firmado del piloto sigue siendo la fuente
-de la liquidación y no se migran saldos históricos.
+describe abajo. El registro firmado de épocas es la fuente de la liquidación. La red empieza con todos los saldos a cero.
 
 
 ## Devnet de un validador con CometBFT

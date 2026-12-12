@@ -1,4 +1,4 @@
-"""Comprobación de salud del piloto NINT: "active" no basta para demostrar avance.
+"""Comprobación de salud de un servidor NINT: "active" no basta para demostrar avance.
 
 Uso en el servidor (solo lectura):
   python3 nint_salud.py /var/lib/nint --servicio nint-audit --servicio nint-generator

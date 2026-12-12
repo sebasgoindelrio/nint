@@ -1,5 +1,5 @@
 [Unit]
-Description=Comprobación de salud del piloto NINT con aviso por ntfy
+Description=Comprobación de salud del servidor NINT con aviso por ntfy
 
 [Service]
 Type=oneshot

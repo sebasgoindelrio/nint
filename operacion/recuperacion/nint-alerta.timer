@@ -1,5 +1,5 @@
 [Unit]
-Description=Salud del piloto NINT cada 15 minutos
+Description=Salud del servidor NINT cada 15 minutos
 
 [Timer]
 OnBootSec=3min

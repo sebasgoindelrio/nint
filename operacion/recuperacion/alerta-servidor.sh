@@ -1,5 +1,5 @@
 #!/bin/bash
-# Alerta del piloto NINT en el propio servidor (temporizador systemd cada 15 min).
+# Alerta de un servidor NINT en el propio servidor (temporizador systemd cada 15 min).
 # Ejecuta nint_salud.py y manda un aviso por ntfy al cambiar de nivel; en alerta
 # lo repite como mucho cada 6 h. Solo envía el nivel y el motivo, sin datos privados.
 # Configuración: /etc/nint-alerta.conf con NTFY_URL=https://ntfy.sh/<canal-secreto>
