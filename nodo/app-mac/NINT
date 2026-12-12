@@ -79,6 +79,18 @@ p = sys.argv[1]; c = json.load(open(p))
 c.update(motor_local="llamacpp", llama_exe=sys.argv[2], llama_version=sys.argv[3], dir_pesos=sys.argv[4])
 open(p, "w").write(json.dumps(c, indent=1))' "$DATA/nodo.json" "$R/motor/$MA/llama-server" "$(cat "$R/motor_local")" "$DATA/modelos/blobs"
 fi
+# Préstamo de memoria (0.5.1): el trozo y llama-server que trae la app (llama.cpp oficial, firmados con
+# ella). nint_presta.py los usa en vez de bajarlos. Se reescribe en cada apertura por si la app cambió de sitio.
+MA="$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x86_64)"
+for d in "$R/motor/$MA" "$R/motor/llama/$MA"; do
+  [ -x "$d/ggml-rpc-server" ] && [ -x "$d/llama-server" ] || continue
+  "$PY" -c 'import json, sys
+p = sys.argv[1]; c = json.load(open(p))
+c.update(rpc_exe=sys.argv[2] + "/ggml-rpc-server", llama_exe=sys.argv[2] + "/llama-server")
+open(p, "w").write(json.dumps(c, indent=1))' "$DATA/nodo.json" "$d"
+  break
+done
+[ -f "$C/nint_presta.py" ] || cp "$R/nodo/nint_presta.py" "$C/" 2>/dev/null   # instalaciones anteriores a la 0.5.1
 # Tareas en segundo plano (se reescriben cada vez por si la app cambió de sitio).
 if [ -z "${NINT_SIN_PROGRAMAR:-}" ]; then
   LA="$HOME/Library/LaunchAgents"; mkdir -p "$LA"; U="gui/$(id -u)"
@@ -115,7 +127,37 @@ P
   <key>StandardErrorPath</key><string>$DATA/datos/ciclo.log</string>
 </dict></plist>
 P
-  for l in motor nodo; do [ -f "$LA/org.nint.$l.plist" ] || continue
+  # Consulta de la orden de préstamo cada minuto (0.5.1): casi nada de trabajo si la orden no cambia.
+  cat > "$LA/org.nint.presta-vigia.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.nint.presta-vigia</string>
+  <key>ProgramArguments</key><array><string>/usr/sbin/taskpolicy</string><string>-b</string><string>/bin/bash</string><string>$R/vigia.sh</string></array>
+  <key>StartInterval</key><integer>60</integer><key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Background</string><key>LowPriorityIO</key><true/><key>Nice</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>$DATA/datos/vigia.log</string>
+</dict></plist>
+P
+  # Firmante del comité cada 4 minutos (0.7.1), aparte del ciclo; si la llave no está en el comité no hace nada.
+  FP="$LA/org.nint.firmante.plist"; FN="$DATA/org.nint.firmante.plist.nuevo"
+  cat > "$FN" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>org.nint.firmante</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$R/firmante.sh</string></array>
+  <key>StartInterval</key><integer>240</integer><key>RunAtLoad</key><true/>
+  <key>Nice</key><integer>5</integer>
+  <key>StandardOutPath</key><string>$DATA/datos/firmante-tarea.log</string>
+  <key>StandardErrorPath</key><string>$DATA/datos/firmante-tarea.log</string>
+</dict></plist>
+P
+  # Si ya está puesta igual, no se recarga: cortaría una firma a medias.
+  if cmp -s "$FN" "$FP" && launchctl print "$U/org.nint.firmante" >/dev/null 2>&1; then rm -f "$FN"
+  else mv "$FN" "$FP"; launchctl bootout "$U/org.nint.firmante" 2>/dev/null; launchctl bootstrap "$U" "$FP"; fi
+  for l in motor nodo presta-vigia; do [ -f "$LA/org.nint.$l.plist" ] || continue
     # Desde la actualización automática, la tarea del ciclo es la que está corriendo: no se recarga.
     [ "$l" = nodo ] && [ -n "${NINT_DESDE_CICLO:-}" ] && continue
     launchctl bootout "$U/org.nint.$l" 2>/dev/null; launchctl bootstrap "$U" "$LA/org.nint.$l.plist"; done

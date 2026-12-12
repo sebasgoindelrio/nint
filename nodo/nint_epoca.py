@@ -742,8 +742,10 @@ def main():
         altas = leer_carpeta(a.altas)
         con_cuenta, reclamos = aplicar_reclamos(lista_base(a.anterior, a.nodos), leer_carpeta(a.reclamos), a.chain_id)
         con_cuenta, referidos = aplicar_referidos(con_cuenta, leer_carpeta(a.referidos), a.chain_id)
-        import nint_peticiones as pt
-        peticiones = pt.aplicar(con_cuenta, leer_carpeta(a.peticiones), a.chain_id)
+        peticiones = leer_carpeta(a.peticiones)
+        if peticiones:
+            import nint_peticiones as pt
+            peticiones = pt.aplicar(con_cuenta, peticiones, a.chain_id)
         nodos, admitidas = admitir(con_cuenta, altas)
         sorteo = None
         if a.vdf_T:
@@ -834,9 +836,10 @@ def main():
             con_cuenta, referidos = aplicar_referidos(con_cuenta, ref_propuestos, red_conf.get("chain_id"))
             if canonical(referidos) != canonical(ref_propuestos):
                 raise ValueError("la propuesta trae referidos que no son válidos")
-            import nint_peticiones as pt
-            pet_propuestas = leer_jsonl(d / "peticiones.jsonl")
-            peticiones = pt.aplicar(con_cuenta, pet_propuestas, red_conf.get("chain_id"))
+            peticiones = pet_propuestas = leer_jsonl(d / "peticiones.jsonl")
+            if pet_propuestas:   # solo entonces hace falta el módulo: un firmante sin él sigue firmando las demás
+                import nint_peticiones as pt
+                peticiones = pt.aplicar(con_cuenta, pet_propuestas, red_conf.get("chain_id"))
             if canonical(peticiones) != canonical(pet_propuestas):
                 raise ValueError("la propuesta trae retiradas o peticiones de validador que no son válidas")
             comprobar_lista(nodos, con_cuenta, altas)

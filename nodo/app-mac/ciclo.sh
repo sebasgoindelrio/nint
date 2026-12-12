@@ -37,6 +37,8 @@ if curl -fsSL --proto =https -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/de
   FICHEROS="$(printf '%s\n' $FICHEROS $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$N/SHA256SUMS") | sort -u)"
   ok=1
   for f in $FICHEROS; do
+    # Un fichero de la app que la red aún no publica (no está en la lista FIRMADA) se queda como vino en la app.
+    awk -v f="$f" '$2==f {s=1} END {exit !s}' "$N/SHA256SUMS" || continue
     curl -fsSL --proto =https -o "$N/$f" "$URL/archivos/$f" 2>/dev/null || { ok=0; break; }
     e="$(awk -v f="$f" '$2==f {print $1}' "$N/SHA256SUMS")"; r="$(shasum -a 256 "$N/$f" | awk '{print $1}')"
     [ -n "$e" ] && [ "$e" = "$r" ] || { ok=0; log "huella distinta en $f: no se actualiza"; break; }
@@ -44,6 +46,7 @@ if curl -fsSL --proto =https -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/de
   [ $ok = 1 ] && { cp "$N/"* "$C/"; log "código del nodo actualizado"; }
 fi
 rm -rf "$N"
+for f in $(cat "$R/ficheros"); do [ -f "$C/$f" ] || cp "$R/nodo/$f" "$C/" 2>/dev/null; done   # ficheros nuevos de esta versión
 
 # 1b. Nodo pasado a otro equipo (Copia y traspaso, nint_copia.py): este equipo ya no trabaja para él.
 if [ -f "$DATA/datos/trasladado.json" ]; then log "este nodo funciona ahora en otro equipo: este ciclo no trabaja"; exit 0; fi
@@ -73,28 +76,9 @@ if [ -f "$C/nint_app.py" ] && { [ ! -f "$F" ] || [ -n "$(find "$F" -mmin +55 2>/
   grep -q '"orden"' "$F.tmp" && mv "$F.tmp" "$F" || rm -f "$F.tmp"
 fi
 
-# 5. Firmante del comité (0.4), como en la app de Windows: solo si la llave de este nodo está en el comité
-# de la red (red.json del buzón). Usa la llave del nodo; su código vive en firmante/codigo y se pone al
-# 0.6: su código es el del nodo, ya comprobado con firma en el paso 1 (se copia en cada ciclo y el firmante
-# no se pone al día por su cuenta). Si no está en el comité, no hace nada (ni baja épocas).
-F="$DATA/firmante"; RN="$R/nodo"
-MIA="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave 2>/dev/null)"
-if [ ${#MIA} = 64 ] && [ -f "$RN/nint_firmante_red.py" ] \
-   && curl -fsS --proto =https --max-time 60 "$URL/archivos/red.json" 2>/dev/null \
-      | "$PY" -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(sys.stdin).get("committee", []) else 1)' "$MIA"; then
-  mkdir -p "$F/codigo"; chmod 700 "$F"
-  # Si el nodo se recuperó de una copia (otra llave), el firmante pasa a la llave nueva; la vieja se aparta.
-  if [ -f "$F/clave.pem" ] && [ "$("$PY" -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from nint_nodo import cargar_clave, publica; print(publica(cargar_clave(Path(sys.argv[2]))))' "$C" "$F/clave.pem" 2>/dev/null)" != "$MIA" ]; then
-    mv "$F/clave.pem" "$F/clave-anterior-$(date +%s).pem"
-  fi
-  [ -f "$F/clave.pem" ] || { cp "$DATA/datos/clave.pem" "$F/clave.pem"; chmod 600 "$F/clave.pem"; log "firmante: esta llave está en el comité; empieza a firmar"; }
-  for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py nint_generador.py \
-           nint_generador_ia.py nint_nodo.py nint_policy_v2.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py modelos.json; do
-    cp "$C/$f" "$F/codigo/" 2>/dev/null || cp "$RN/$f" "$F/codigo/" 2>/dev/null
-  done
-  cp "$R/nint_codigo_firmado.py" "$F/codigo/"         # la comprobación de firma siempre la de la app
-  "$PY" "$F/codigo/nint_firmante_red.py" --dir "$F" --url "$URL" --log "$F/firmante.log" --sin-actualizar-codigo || log "firmante: ciclo con error (ver firmante/firmante.log)"
-fi
+# 5. Firmante del comité: desde la 0.7.1 va en su propia tarea (firmante.sh, cada 4 minutos) para no llegar
+# tarde mientras el nodo audita. Aquí solo por si esa tarea no está puesta; su cerrojo evita que haya dos.
+[ -f "$R/firmante.sh" ] && bash "$R/firmante.sh"
 
 # 6. Votaciones nuevas (0.5): una notificación del sistema por votación, solo si no votó ni delega.
 # Al abrir NINT después, la ventana va directa a Votar (fichero «abrir-votar»).

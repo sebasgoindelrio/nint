@@ -1,5 +1,5 @@
 #!/bin/bash
-# Desinstala el nodo NINT de este Mac: para y quita las dos tareas en segundo plano (motor y ciclo) y
+# Desinstala el nodo NINT de este Mac: para y quita sus tareas en segundo plano (motor, ciclo, préstamo y firmante) y
 # la app. Los datos del nodo (su clave, sus registros y el modelo descargado) se quedan en
 # ~/Library/Application Support/NINT salvo que se pida borrarlos con --borrar-datos: sin la clave, el
 # nodo no puede volver a cobrar lo que tenga pendiente. Se puede reinstalar cuando se quiera.
@@ -7,7 +7,7 @@
 set -u
 U="gui/$(id -u)"; LA="$HOME/Library/LaunchAgents"
 DATA="${NINT_DATOS:-$HOME/Library/Application Support/NINT}"
-for l in nodo motor; do
+for l in nodo motor presta-vigia firmante; do
   launchctl bootout "$U/org.nint.$l" 2>/dev/null || true
   rm -f "$LA/org.nint.$l.plist"
 done

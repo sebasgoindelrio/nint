@@ -48,6 +48,16 @@ class Peticiones(Base):
         v = r["validator_requests"][0]
         self.assertEqual((v["node"], v["pub_key"], v["pop"], v["time"]), (self.pub["a"], self.cpub, self.pop, 100))
 
+    def test_lo_liquidado_no_se_repite(self):
+        t = Path(self.tmp.name); ep, car = t / "eps", t / "car"; (ep / "7").mkdir(parents=True); car.mkdir()
+        p = pt.firmar_retiro(self.k["a"], CID, self.pub["a"], 0, 5); (car / "x.json").write_text(json.dumps(p)); (car / "y.json").write_text("{")
+        (ep / "7/peticiones.jsonl").write_text(json.dumps(p) + "\n")
+        self.assertEqual(pt.pendientes(car, ep), [p])                  # la época 7 aún no está liquidada
+        (ep / "7/LIQUIDADA").write_text("")
+        self.assertEqual(pt.pendientes(car, ep), [])
+        q = pt.firmar_retiro(self.k["a"], CID, self.pub["a"], 0, 6); (car / "x.json").write_text(json.dumps(q))
+        self.assertEqual(pt.pendientes(car, ep), [q])                  # una nueva, sí
+
     def test_epoca_lleva_las_peticiones(self):
         import nint_epoca as E
         ps = pt.aplicar(self.nodos, [self.val(), pt.firmar_retiro(self.k["b"], CID, self.pub["b"], 0, 9)], CID)

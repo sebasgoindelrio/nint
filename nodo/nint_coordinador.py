@@ -200,13 +200,6 @@ def main():
             # La lista de nodos de la última época liquidada es la que usa el buzón para aceptar registros.
             tmp_n = conf / "nodos.json.nuevo"
             shutil.copy(d / "nodos.json", tmp_n); os.chmod(tmp_n, 0o644); os.replace(tmp_n, conf / "nodos.json")
-            if a.peticiones and (d / "peticiones.jsonl").exists():   # ya están en la cadena: no se repiten
-                for l in (d / "peticiones.jsonl").read_text().splitlines():
-                    if l.strip():
-                        pe = json.loads(l)
-                        f = Path(a.peticiones) / f"{pe['tipo']}-{pe['nodo']}.json"
-                        if f.exists() and json.loads(f.read_text()).get("hora") == pe.get("hora"):
-                            f.unlink()
             print(json.dumps({"epoca": ultima, "estado": "liquidada", "tx": s.stdout.strip()}))
         else:
             print(json.dumps({"epoca": ultima, "estado": "liquidación rechazada", "detalle": (s.stdout + s.stderr).strip()}))
@@ -223,6 +216,12 @@ def main():
             return
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         # 1) Ensayo rápido sin retardo: ¿hay algo nuevo que pagar? (no se guarda)
+        if a.peticiones:   # sin las que ya entraron en una época liquidada
+            import nint_peticiones as pt
+            ped = Path(tmp) / "peticiones"; ped.mkdir()
+            for i, p in enumerate(pt.pendientes(a.peticiones, epocas)):
+                (ped / f"{i}.json").write_text(json.dumps(p))
+            a.peticiones = ped
         altas = (["--altas", a.altas] if a.altas else []) + \
                 (["--reclamos", a.reclamos, "--chain-id", red["chain_id"]] if a.reclamos else []) + \
                 (["--referidos", a.referidos] + ([] if a.reclamos else ["--chain-id", red["chain_id"]]) if a.referidos else []) + \

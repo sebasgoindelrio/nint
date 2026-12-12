@@ -66,10 +66,10 @@ done
 # clase por acelerador y _presta, nint_presta con la consulta de cada minuto); lo demás, de la carpeta del nodo.
 for f in $(cat "$AQUI/ficheros"); do if [ -f "$AQUI/nodo-051/$f" ]; then cp -X "$AQUI/nodo-051/$f" "$R/nodo/"; else cp -X "$NODO/$f" "$R/nodo/"; fi; done
 # Firmante del comité (0.4): su código va también en la app; solo trabaja si la llave del nodo está en el comité.
-for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py; do cp -X "$NODO/$f" "$R/nodo/"; done
+for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_prestamo.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py; do cp -X "$NODO/$f" "$R/nodo/"; done
 ( cd "$R/nodo" && shasum -a 256 $(cat "$AQUI/ficheros") > SHA256SUMS.app )
-cp -X "$AQUI/NINT" "$APP/Contents/MacOS/NINT"; cp -X "$AQUI/actualizar.sh" "$AQUI/ciclo.sh" "$AQUI/vigia.sh" "$AQUI/ficheros" "$AQUI/desinstalar.sh" "$AQUI/comprobar-app.sh" "$R/"
-chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/vigia.sh" "$R/desinstalar.sh" "$R/comprobar-app.sh"
+cp -X "$AQUI/NINT" "$APP/Contents/MacOS/NINT"; cp -X "$AQUI/actualizar.sh" "$AQUI/ciclo.sh" "$AQUI/vigia.sh" "$AQUI/firmante.sh" "$AQUI/ficheros" "$AQUI/desinstalar.sh" "$AQUI/comprobar-app.sh" "$R/"
+chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/vigia.sh" "$R/firmante.sh" "$R/desinstalar.sh" "$R/comprobar-app.sh"
 # Ventana (0.4): la común (nint_ventana.py), su capa Mac y el logotipo dorado de la app de Windows.
 # 0.7: nint_copia.py (Copia y traspaso del nodo) va con la ventana.
 cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$NODO/nint_codigo_firmado.py" "$NODO/nint_copia.py" "$R/"; cp -X "$NODO/app-store/assets/icono-ventana.png" "$R/"

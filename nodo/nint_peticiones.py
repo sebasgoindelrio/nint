@@ -12,7 +12,8 @@ La firma la comprueba también la cadena; aquí se filtra lo inválido para no g
 se deja una sola petición por nodo y tipo (la de hora más alta). La cadena aplica sus propias reglas
 (garantía completa, 168 épocas, una por cuenta, contra repeticiones) y descarta lo que no las cumpla.
 """
-import re
+import json, re
+from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -85,6 +86,32 @@ def aplicar(base: dict, peticiones: list, chain_id: str | None) -> list:
             if k not in mejor or (p["hora"], p["firma"]) > (mejor[k]["hora"], mejor[k]["firma"]):
                 mejor[k] = p
     return [mejor[k] for k in sorted(mejor)][:MAX_POR_EPOCA]
+
+
+def liquidadas(epocas) -> dict:
+    """(tipo, nodo) -> hora de su última petición ya liquidada, según las épocas cerradas. El coordinador no
+    puede borrar en la carpeta del buzón (otro usuario), así que lo ya hecho se sabe por aquí."""
+    out = {}
+    for f in Path(epocas).glob("*/peticiones.jsonl") if epocas else ():
+        if (f.parent / "LIQUIDADA").exists():
+            for l in f.read_text().splitlines():
+                if l.strip():
+                    p = json.loads(l); k = (p["tipo"], p["nodo"])
+                    out[k] = max(out.get(k, 0), p["hora"])
+    return out
+
+
+def pendientes(carpeta, epocas) -> list:
+    """Las peticiones de la carpeta del buzón que todavía no están en una época liquidada."""
+    hechas, out = liquidadas(epocas), []
+    for f in sorted(Path(carpeta).glob("*.json")) if Path(carpeta).is_dir() else ():
+        try:
+            p = json.loads(f.read_text())
+            if p["hora"] > hechas.get((p["tipo"], p["nodo"]), 0):
+                out.append(p)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
 
 
 def al_resumen(peticiones: list) -> dict:
