@@ -163,6 +163,7 @@ def main():
     ap.add_argument("--altas", help="carpeta del buzón con las altas firmadas")
     ap.add_argument("--reclamos", help="carpeta del buzón con los reclamos de cuenta firmados")
     ap.add_argument("--referidos", help="carpeta del buzón con los referidos firmados (\"me invitó X\")")
+    ap.add_argument("--peticiones", help="carpeta del buzón con retiradas de garantía y peticiones de validador firmadas")
     ap.add_argument("--escaladas", help="carpeta del buzón con pedidos y votos de escalada firmados")
     ap.add_argument("--trabajos", help="carpeta del buzón con trabajos de clientes registrados")
     ap.add_argument("--tesoreria", help="carpeta del buzón con propuestas y votos de tesorería firmados")
@@ -199,6 +200,13 @@ def main():
             # La lista de nodos de la última época liquidada es la que usa el buzón para aceptar registros.
             tmp_n = conf / "nodos.json.nuevo"
             shutil.copy(d / "nodos.json", tmp_n); os.chmod(tmp_n, 0o644); os.replace(tmp_n, conf / "nodos.json")
+            if a.peticiones and (d / "peticiones.jsonl").exists():   # ya están en la cadena: no se repiten
+                for l in (d / "peticiones.jsonl").read_text().splitlines():
+                    if l.strip():
+                        pe = json.loads(l)
+                        f = Path(a.peticiones) / f"{pe['tipo']}-{pe['nodo']}.json"
+                        if f.exists() and json.loads(f.read_text()).get("hora") == pe.get("hora"):
+                            f.unlink()
             print(json.dumps({"epoca": ultima, "estado": "liquidada", "tx": s.stdout.strip()}))
         else:
             print(json.dumps({"epoca": ultima, "estado": "liquidación rechazada", "detalle": (s.stdout + s.stderr).strip()}))
@@ -217,7 +225,9 @@ def main():
         # 1) Ensayo rápido sin retardo: ¿hay algo nuevo que pagar? (no se guarda)
         altas = (["--altas", a.altas] if a.altas else []) + \
                 (["--reclamos", a.reclamos, "--chain-id", red["chain_id"]] if a.reclamos else []) + \
-                (["--referidos", a.referidos] + ([] if a.reclamos else ["--chain-id", red["chain_id"]]) if a.referidos else [])
+                (["--referidos", a.referidos] + ([] if a.reclamos else ["--chain-id", red["chain_id"]]) if a.referidos else []) + \
+                (["--peticiones", a.peticiones] + ([] if (a.reclamos or a.referidos) else ["--chain-id", red["chain_id"]])
+                 if a.peticiones else [])
         if red.get("escaladas"):   # pesos de voto de la cadena tras la última época liquidada
             pesos = Path(tmp) / "pesos.json"
             pesos.write_text(correr(a.nintred, "pesos", "--home", base / "red", "--rpc-port", a.rpc_port).stdout)
@@ -243,7 +253,8 @@ def main():
         if not (info["resumen"]["credits"] or info["resumen"]["fines"] or info["altas"] or info.get("reclamos") or info.get("referidos")
                 or info["resumen"].get("escalation_requests") or info["resumen"].get("escalation_decisions")
                 or info["resumen"].get("treasury_proposals") or info["resumen"].get("treasury_votes")
-                or info["resumen"].get("client_tasks")):
+                or info["resumen"].get("client_tasks")
+                or info["resumen"].get("deposit_withdrawals") or info["resumen"].get("validator_requests")):
             print(json.dumps({"epoca": n, "estado": "sin trabajo nuevo que pagar"}))
             return
         # 2) La época de verdad, con faro con retardo si la red lo pide desde esta época.

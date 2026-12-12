@@ -29,19 +29,50 @@ def pedir(url, datos: bytes | None = None, timeout=120):
             time.sleep(15 * (intento + 1))   # el buzón pide calma: esperar y reintentar
 
 
-CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
+CODIGO = ("nint_codigo_firmado.py", "nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
           "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_nodo.py", "nint_policy_v2.py", "nint_firmante.py",
           "nint_firmante_red.py", "modelos.json")
 
 
-def actualizar_codigo(url: str):
-    """Pone al día el programa del firmante con el del buzón: todo o nada, y solo si cada fichero
-    coincide con su huella publicada (como las apps de los nodos). Así no hay que reinstalar."""
-    sumas = {}
-    for linea in pedir(url + "/archivos/SHA256SUMS").decode().splitlines():
-        p = linea.split()
-        if len(p) >= 2:
-            sumas[p[1]] = p[0]
+ESTADO_SERIE = "codigo-serie"   # última serie de SHA256SUMS.firma aceptada (no se vuelve atrás)
+
+
+def _modulo_firma():
+    """nint_codigo_firmado (comprueba SHA256SUMS.firma con la llave de código de NINT, que no está en el
+    servidor). Un firmante que venía de una versión vieja aún no lo tiene: se baja UNA vez con la huella
+    del buzón (la misma confianza que tenía hasta hoy) y desde entonces todo exige firma."""
+    if not (HERE / "nint_codigo_firmado.py").exists():
+        raise RuntimeError("falta nint_codigo_firmado.py")
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import nint_codigo_firmado
+    return nint_codigo_firmado
+
+
+def arranque_firma(url: str):
+    if (HERE / "nint_codigo_firmado.py").exists():
+        return
+    sumas = {p[1]: p[0] for p in (l.split() for l in pedir(url + "/archivos/SHA256SUMS").decode().splitlines()) if len(p) >= 2}
+    datos = pedir(url + "/archivos/nint_codigo_firmado.py")
+    if "nint_codigo_firmado.py" not in sumas or hashlib.sha256(datos).hexdigest() != sumas["nint_codigo_firmado.py"]:
+        raise RuntimeError("nint_codigo_firmado.py del buzón no cuadra con su huella")
+    tmp = HERE / "nint_codigo_firmado.py.nuevo"
+    tmp.write_bytes(datos)
+    tmp.replace(HERE / "nint_codigo_firmado.py")
+    print(json.dumps({"estado": "comprobación de firma instalada"}))
+
+
+def sumas_red(url: str, d: Path) -> dict:
+    """Huellas del buzón SOLO si SHA256SUMS va firmado con la llave de código de NINT (si no, excepción
+    y no se cambia nada: ni código, ni red.json, ni lista de modelos)."""
+    F = _modulo_firma()
+    return F.bajar_sumas_firmadas(url, d / ESTADO_SERIE, pedir=pedir)
+
+
+def actualizar_codigo(url: str, d: Path):
+    """Pone al día el programa del firmante con el del buzón: todo o nada, y solo si SHA256SUMS va firmado
+    con la llave de código de NINT y cada fichero coincide con su huella. Así no hay que reinstalar."""
+    sumas = sumas_red(url, d)
     nuevos = {}
     for f in CODIGO:
         local = HERE / f
@@ -64,7 +95,7 @@ def refrescar_red(d: Path, url: str, cadena: str):
     """Misma cadena, red.json nuevo (p. ej. se activa el calendario de emisión): se toma el publicado
     si coincide con su huella y es de esta cadena. Las épocas ya firmadas no cambian."""
     try:
-        sumas = {p[1]: p[0] for p in (l.split() for l in pedir(url + "/archivos/SHA256SUMS").decode().splitlines()) if len(p) >= 2}
+        sumas = sumas_red(url, d)
         local = d / "red.json"
         if hashlib.sha256(local.read_bytes()).hexdigest() == sumas.get("red.json"):
             return
@@ -79,6 +110,36 @@ def refrescar_red(d: Path, url: str, cadena: str):
         print(json.dumps({"estado": "red.json no actualizado", "motivo": str(ex)}))
 
 
+def refrescar_modelos(d: Path, url: str) -> bool:
+    """La lista de modelos publicada en el buzón, si coincide con su huella en SHA256SUMS y es una lista
+    válida. Sin esto, el firmante rechaza («la lista de modelos no es la mía») cada época tras añadir un
+    modelo hasta que alguien copie el fichero a mano. Deja copia de la anterior y avisa en el registro."""
+    try:
+        sumas = sumas_red(url, d)
+        local = d / "modelos.json"
+        if "modelos.json" not in sumas or (local.exists() and hashlib.sha256(local.read_bytes()).hexdigest() == sumas["modelos.json"]):
+            return False
+        datos = pedir(f"{url}/archivos/modelos.json")
+        if hashlib.sha256(datos).hexdigest() != sumas["modelos.json"]:
+            return False
+        nuevos = json.loads(datos)["modelos"]
+        if not nuevos or not all(isinstance(m, dict) and m.get("nombre") and m.get("pesos_sha256") and m.get("config")
+                                 for m in nuevos):
+            return False
+        antes = [m["nombre"] for m in json.loads(local.read_text())["modelos"]] if local.exists() else []
+        if local.exists():
+            shutil.copy2(local, d / "modelos.json.anterior")
+        tmp = d / "modelos.json.nuevo"
+        tmp.write_bytes(datos)
+        tmp.replace(local)
+        print(json.dumps({"estado": "modelos.json actualizado", "antes": antes, "ahora": [m["nombre"] for m in nuevos]},
+                         ensure_ascii=False))
+        return True
+    except Exception as ex:
+        print(json.dumps({"estado": "modelos.json no actualizado", "motivo": str(ex)}, ensure_ascii=False))
+        return False
+
+
 def cambio_de_cadena(d: Path, url: str):
     """Si la red se relanzó (otro chain_id), guarda el estado de la cadena anterior en una carpeta
     aparte y empieza de cero con el red.json y los nodos iniciales nuevos (comprobados por su huella)."""
@@ -91,13 +152,10 @@ def cambio_de_cadena(d: Path, url: str):
     if local == nueva and (previa == nueva or (previa is None and not hay_estado)):
         sello.write_text(nueva)
         refrescar_red(d, url, nueva)
+        refrescar_modelos(d, url)
         return
     if True:
-        sumas = {}
-        for linea in pedir(url + "/archivos/SHA256SUMS").decode().splitlines():
-            p = linea.split()
-            if len(p) >= 2:
-                sumas[p[1]] = p[0]
+        sumas = sumas_red(url, d)
         nuevos = {}
         for f in ("red.json", "nodos-inicio.json"):
             datos = pedir(f"{url}/archivos/{f}")
@@ -124,14 +182,22 @@ def main():
     ap.add_argument("--dir", required=True)
     ap.add_argument("--url", required=True)
     ap.add_argument("--log", help="escribir la salida en este fichero (para tareas sin consola)")
+    ap.add_argument("--solo-modelos", action="store_true", help="solo poner al día modelos.json y salir")
+    ap.add_argument("--sin-actualizar-codigo", action="store_true",
+                    help="no cambiar el programa (app de la Microsoft Store: el código solo cambia con la tienda)")
     a = ap.parse_args()
     if a.log:
         sys.stdout = sys.stderr = open(a.log, "a", encoding="utf-8")
     d, url = Path(a.dir), a.url.rstrip("/")
-    try:
-        actualizar_codigo(url)
-    except Exception as ex:
-        print(json.dumps({"estado": "código no actualizado", "motivo": str(ex)}))
+    if a.solo_modelos:   # para firmantes que no usan este programa (ciclo-mac.sh)
+        refrescar_modelos(d, url)
+        return
+    if not a.sin_actualizar_codigo:
+        try:
+            arranque_firma(url)
+            actualizar_codigo(url, d)
+        except Exception as ex:
+            print(json.dumps({"estado": "código no actualizado", "motivo": str(ex)}, ensure_ascii=False))
     cambio_de_cadena(d, url)
     prop, sal, firm = d / "propuestas", d / "salida", d / "firmadas"
     for x in (prop, sal, firm):

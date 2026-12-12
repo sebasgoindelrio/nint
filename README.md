@@ -33,7 +33,7 @@ Most comments and docs are in Spanish; the website and whitepaper are in English
 # chain (go.mod pins the go1.24.4 toolchain; newer Go releases fail to build the sonic dependency)
 cd cadena && GOTOOLCHAIN=go1.24.4 CGO_ENABLED=0 go test ./...
 # node (needs: pip install cryptography)
-cd nodo && python3 -m unittest -v test_emision test_sorteo test_generador test_generador_ia test_motor test_escalada test_presta test_voto_reclamo
+cd nodo && python3 -m unittest -v test_emision test_sorteo test_generador test_generador_ia test_motor test_escalada test_presta test_voto_reclamo test_prestamo test_papel test_peticiones
 # first-run rules (folder piloto/)
 cd piloto && python3 -m unittest -v
 ```

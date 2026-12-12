@@ -69,6 +69,14 @@ TEXTOS = {
         "votes_delegate": "Let the person who invited me vote for me", "votes_undelegate": "Vote myself again",
         "votes_delegated": "Your inviter votes for you when you don't vote. Your own vote always counts first.",
         "only_plugged": "Work only when the charger is connected",
+        "lend": "Lend memory to the network",
+        "lend_note": "When the network asks, part of this Mac's free memory helps run AI models too big for one computer.\n"
+                     "It stops by itself if you need the memory, on low battery or when NINT is paused.",
+        "lend_q": "Lending memory to the network is on",
+        "lend_q_note": "Some open AI models are too big for one computer. When the network asks, NINT uses part of "
+                       "this Mac's FREE memory to help run them together with other nodes. It stops by itself when you need the "
+                       "memory, on low battery or when NINT is paused. You can turn it off here or anytime in Settings.",
+        "lend_yes": "OK", "lend_no": "Turn off",
         "battery_note": "On battery, NINT pauses by itself below {p} %.",
         "key": "Node public key", "version": "Version", "log": "Open log", "diag": "Copy diagnostics",
         "diag_done": "Diagnostics copied. Paste them in a message to the NINT team.",
@@ -84,6 +92,12 @@ TEXTOS = {
         "uninstall_q": "Uninstall the NINT node? The background tasks stop and the app goes to the Trash. "
                        "The node key and its data can be kept (to reinstall and keep what is pending) or also go to the Trash.",
         "uninstall_keep": "Keep the data", "uninstall_all": "Delete the data too", "cancel": "Cancel",
+        "wd_btn": "Withdraw my deposit", "wd_q": "Withdraw your own deposit ({n} NINT)?\n\nFrom now on it no longer counts: you lose your vote until you have a deposit again. It reaches your account in 7 days. During those days, fines can still apply to it.",
+        "wd_yes": "Withdraw", "wd_sent": "Request sent. It is applied with the next epoch.",
+        "val_btn": "I have a server: be a validator", "val_title": "Validator",
+        "val_note": "A validator is a server that signs the network's blocks. Create it with the NINT guide, then write its IP address here. It enters only if your node already has its own deposit complete and 7 days active.",
+        "val_ip": "Server IP address", "val_send": "Ask to be a validator", "val_leave": "Stop being a validator",
+        "val_sent": "Request sent. It is decided with the next epochs.", "val_bad": "That server doesn't answer with a valid NINT key. Check the IP address.",
         "lang": "ES",
     },
     "es": {
@@ -126,6 +140,14 @@ TEXTOS = {
         "votes_delegate": "Que vote por mí quien me invitó", "votes_undelegate": "Volver a votar yo",
         "votes_delegated": "Quien te invitó vota por ti cuando tú no votas. Tu propio voto siempre cuenta primero.",
         "only_plugged": "Trabajar solo con el cargador conectado",
+        "lend": "Prestar memoria a la red",
+        "lend_note": "Cuando la red lo pide, parte de la memoria libre de este Mac ayuda a usar modelos de IA que no caben en una sola computadora.\n"
+                     "Se para sola si necesitas la memoria, con batería baja o cuando NINT está en pausa.",
+        "lend_q": "Prestar memoria a la red está encendido",
+        "lend_q_note": "Algunos modelos de IA abiertos no caben en una sola computadora. Cuando la red lo pide, NINT "
+                       "usa parte de la memoria LIBRE de este Mac para ayudar a usarlos junto con otros nodos. Se para sola si "
+                       "necesitas la memoria, con batería baja o con NINT en pausa. Puedes apagarlo aquí o cuando quieras en Ajustes.",
+        "lend_yes": "Entendido", "lend_no": "Apagar",
         "battery_note": "Con batería, NINT se pausa solo por debajo del {p} %.",
         "key": "Clave pública del nodo", "version": "Versión", "log": "Abrir registro", "diag": "Copiar diagnóstico",
         "diag_done": "Diagnóstico copiado. Pégalo en un mensaje al equipo de NINT.",
@@ -141,6 +163,12 @@ TEXTOS = {
         "uninstall_q": "¿Desinstalar el nodo NINT? Se paran las tareas en segundo plano y la app va a la Papelera. "
                        "La clave del nodo y sus datos se pueden conservar (para reinstalar y seguir cobrando lo pendiente) o mandar también a la Papelera.",
         "uninstall_keep": "Conservar los datos", "uninstall_all": "Borrar también los datos", "cancel": "Cancelar",
+        "wd_btn": "Retirar mi depósito", "wd_q": "¿Retirar tu depósito propio ({n} NINT)?\n\nDesde ahora deja de contar: pierdes el voto hasta volver a tener depósito. Llega a tu cuenta en 7 días. Durante esos días todavía se le pueden aplicar multas.",
+        "wd_yes": "Retirar", "wd_sent": "Petición enviada. Se aplica con la próxima época.",
+        "val_btn": "Tengo un servidor: ser validador", "val_title": "Validador",
+        "val_note": "Un validador es un servidor que firma los bloques de la red. Créalo con la guía de NINT y escribe aquí su dirección IP. Solo entra si tu nodo ya tiene su depósito propio completo y 7 días activo.",
+        "val_ip": "Dirección IP del servidor", "val_send": "Pedir ser validador", "val_leave": "Dejar de ser validador",
+        "val_sent": "Petición enviada. Se decide en las próximas épocas.", "val_bad": "Ese servidor no responde con una clave de NINT válida. Revisa la dirección IP.",
         "lang": "EN",
     },
 }
@@ -288,6 +316,15 @@ def ventana(P):
         ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
         ver.bind("<Button-1>", lambda _e: webbrowser.open(HALLAZGO_URL))
 
+        # Prestar memoria: encendido por defecto; la ventana lo avisa una vez, con botón para apagarlo.
+        w["lend_q_sitio"] = tk.Frame(cuerpo, bg=NEGRO, height=1); w["lend_q_sitio"].pack(fill="x")
+        lq = w["lend_q"] = tarjeta(cuerpo, padx=14, pady=10)
+        etiqueta(lq, T("lend_q"), 10, BLANCO, "bold").pack(anchor="w")
+        etiqueta(lq, T("lend_q_note"), 9, GRIS, wraplength=640, justify="left").pack(anchor="w", pady=(4, 6))
+        fila_lq = tk.Frame(lq, bg=PANEL); fila_lq.pack(anchor="w")
+        boton(fila_lq, T("lend_yes"), lambda: decidir_prestar(True), primario=True).pack(side="left")
+        boton(fila_lq, T("lend_no"), lambda: decidir_prestar(False)).pack(side="left", padx=(8, 0))
+
         # Invitación: pedir el código una vez; después, enseñar el propio para compartirlo.
         inv = w["inv"] = tarjeta(cuerpo, padx=14, pady=10); inv.pack(fill="x", pady=(12, 0))
         w["inv_pedir"] = tk.Frame(inv, bg=PANEL)
@@ -373,6 +410,9 @@ def ventana(P):
     def saltar_invitacion():
         P.poner_estado(invitacion={"estado": "nadie"}); refrescar()
 
+    def decidir_prestar(si: bool):
+        P.poner_ajuste(prestar=si, prestar_avisado=True); refrescar()
+
     def abrir_ajustes():
         v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("settings")); v.resizable(False, False)
         var = tk.BooleanVar(value=bool(P.ajustes().get("solo_enchufado")))
@@ -380,6 +420,12 @@ def ventana(P):
                        activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
                        command=lambda: P.poner_ajuste(solo_enchufado=var.get())).pack(anchor="w")
         etiqueta(v, T("battery_note").format(p=P.BATERIA_MIN), 9, GRIS).pack(anchor="w", pady=(6, 0))
+        if getattr(P, "PUEDE_PRESTAR", False):
+            var_p = tk.BooleanVar(value=P.ajustes().get("prestar") is True)
+            tk.Checkbutton(v, text=T("lend"), variable=var_p, bg=NEGRO, fg=BLANCO, selectcolor=PANEL,
+                           activebackground=NEGRO, activeforeground=BLANCO, font=F(10),
+                           command=lambda: (P.poner_ajuste(prestar=var_p.get()), refrescar())).pack(anchor="w", pady=(14, 0))
+            etiqueta(v, T("lend_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
         extra = getattr(P, "ajustes_extra", None)
         if extra:
             extra(v, ui)
@@ -415,6 +461,10 @@ def ventana(P):
                 filas.append(T("bal_start_done"))
             for x in filas:
                 etiqueta(v, x, 10, BLANCO).pack(anchor="w")
+            propio = sal.get("deposito_propio_unint")
+            if isinstance(propio, int) and propio > 0 and not (isinstance(da, dict) and da.get("falta_unint")):
+                boton(v, T("wd_btn"), lambda: retirar(v, nint_txt(propio, idi))).pack(anchor="w", pady=(6, 0))
+            boton(v, T("val_btn"), lambda: abrir_validador(v)).pack(anchor="w", pady=(6, 0))
         etiqueta(v, T("claim"), 9, GRIS).pack(anchor="w", pady=(12, 0))
         rc = tk.Frame(v, bg=NEGRO); rc.pack(anchor="w", fill="x")
         msg = etiqueta(v, T("claim_note"), 9, GRIS, wraplength=560, justify="left"); msg.pack(anchor="w", pady=(4, 0))
@@ -436,6 +486,47 @@ def ventana(P):
                     r.after(0, lambda: msg.config(text=T("net_err"), fg=ROJO))
             en_hilo(trabajo)
         boton(rc, T("claim_copy"), copiar_reclamo, primario=True).pack(side="left")
+
+    def peticion(padre, args, ok, aviso=None):
+        """Firma y envía una petición (nint_app.py) en otro hilo; ok/val_bad/net_err en aviso o en un mensaje."""
+        def trabajo():
+            try:
+                pr = P.app(*args, timeout=90)
+                d = json_ultima(pr.stdout)
+            except Exception:
+                pr, d = None, {}
+            if d.get("ok") or d.get("peticion"):
+                txt, color = T(ok), VERDE
+            elif pr is not None and pr.returncode not in (0, None) and "validador" in (pr.stderr or ""):
+                txt, color = T("val_bad"), ROJO
+            else:
+                txt, color = T("net_err"), ROJO
+            if aviso is not None:
+                r.after(0, lambda: aviso.config(text=txt, fg=color))
+            else:
+                r.after(0, lambda: messagebox.showinfo("NINT", txt, parent=padre))
+        en_hilo(trabajo)
+
+    def retirar(padre, cantidad_txt):
+        if messagebox.askokcancel("NINT", T("wd_q").format(n=cantidad_txt), parent=padre, icon="warning"):
+            peticion(padre, ("retirar", "--cantidad", "0"), "wd_sent")
+
+    def abrir_validador(padre):
+        v = tk.Toplevel(padre, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("val_title")); v.resizable(False, False)
+        etiqueta(v, T("val_note"), 10, BLANCO, wraplength=520, justify="left").pack(anchor="w")
+        etiqueta(v, T("val_ip"), 9, GRIS).pack(anchor="w", pady=(12, 0))
+        ip = tk.Entry(v, width=40, bg=PANEL, fg=BLANCO, insertbackground=BLANCO, relief="flat", font=F(10))
+        ip.pack(anchor="w", ipady=4)
+        aviso = etiqueta(v, "", 9, GRIS, wraplength=520, justify="left"); aviso.pack(anchor="w", pady=(8, 0))
+        fb = tk.Frame(v, bg=NEGRO); fb.pack(anchor="w", pady=(10, 0))
+
+        def pedir():
+            x = ip.get().strip()
+            if x:
+                aviso.config(text=T("loading"), fg=GRIS)
+                peticion(v, ("validador", "--ip", x), "val_sent", aviso)
+        boton(fb, T("val_send"), pedir, primario=True).pack(side="left")
+        boton(fb, T("val_leave"), lambda: peticion(v, ("dejar-validador",), "val_sent", aviso)).pack(side="left", padx=(8, 0))
 
     def abrir_votaciones():
         v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("votes_title")); v.resizable(False, False)
@@ -559,6 +650,12 @@ def ventana(P):
                 w["aviso_btn"].pack_forget()
         else:
             w["aviso"].config(bg=NEGRO); w["aviso_txt"].pack_forget(); w["aviso_btn"].pack_forget()
+        # Aviso de prestar memoria (encendido por defecto): una vez, hasta que se pulse Entendido o Apagar.
+        if getattr(P, "PUEDE_PRESTAR", False) and P.ajustes().get("prestar") and not P.ajustes().get("prestar_avisado"):
+            if not w["lend_q"].winfo_ismapped():
+                w["lend_q"].pack(fill="x", pady=(12, 0), after=w["lend_q_sitio"])
+        else:
+            w["lend_q"].pack_forget()
         # Invitación.
         inv = e.get("invitacion") or {}
         if inv.get("estado") in ("hecho", "pendiente", "nadie"):
