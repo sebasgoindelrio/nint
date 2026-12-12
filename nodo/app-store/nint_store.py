@@ -450,9 +450,39 @@ def firmar_una_vez():
         log("firmante: ciclo demasiado largo, se corta y se reintenta")
 
 
+def llave_del_nodo_al_firmante():
+    """0.1.9: si la llave del NODO está en el comité y la del firmante no (o no hay firmante), el firmante usa
+    la del nodo, como el Mac 0.6. Así firma cualquier equipo con la app de la tienda que entre en el comité,
+    sin haber tenido nunca el firmante de PowerShell. La llave anterior se guarda al lado, no se borra."""
+    c = comite()
+    nodo = DATOS / "clave.pem"
+    if not c or not nodo.exists():
+        return
+    actual = FIRMA / "clave.pem"
+    if actual.exists() and (leer_estado().get("firmante_pub") or clave_publica_de(actual)) in c:
+        return
+    pub_nodo = leer_estado().get("nodo_pub") or clave_publica_de(nodo)
+    if not pub_nodo:
+        return
+    if not leer_estado().get("nodo_pub"):
+        poner_estado(nodo_pub=pub_nodo)
+    if pub_nodo not in c:
+        return
+    FIRMA.mkdir(parents=True, exist_ok=True)
+    if actual.exists():
+        actual.replace(FIRMA / f"clave-anterior-{int(time.time())}.pem")
+    shutil.copy2(nodo, actual)
+    poner_estado(firmante_pub=pub_nodo)
+    log(f"firmante: firma con la llave del nodo ({pub_nodo[:16]}), que está en el comité")
+
+
 def hilo_firmante():
     avisado = False
     while True:
+        try:
+            llave_del_nodo_al_firmante()
+        except Exception as exc:
+            log(f"firmante: no se pudo comprobar la llave del nodo: {exc}")
         if (FIRMA / "clave.pem").exists():
             if not avisado:
                 e = estado_firmante()
