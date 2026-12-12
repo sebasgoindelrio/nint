@@ -78,7 +78,7 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               escaladas: dict | None = None, tesoreria: dict | None = None, trabajos: list | None = None,
               generador: bool = False, receta_siguiente: dict | None = None, motor: dict | None = None,
               corta: bool = False, referidos=(), textos_ia: dict | None = None, min_clase: int = 1, retencion: dict | None = None,
-              comite: dict | None = None, pago_partido: bool = False):
+              comite: dict | None = None, pago_partido: bool = False, presta_firmante: str | None = None):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -89,12 +89,13 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     comite = {"committee": [claves], "threshold": n} ("comite_nuevo" de red.json): cambio del comité que
     entra en la primera época que aún no lo lleve; la certifica el comité actual y vale desde la siguiente.
     pago_partido (red definitiva, red.json "pago_partido"): la U de las respuestas de modelo partido se
-    reparte con quienes prestaron memoria según sus papeles firmados (nint_prestamo.py)."""
+    reparte con quienes prestaron memoria según la asignación firmada por la red (presta_firmante, red.json
+    "presta_firmante") y los papeles de quienes prestaron (nint_prestamo.py)."""
     retencion = retencion or {}
     prestamos = None
     if pago_partido:   # antes de los filtros de motor y generador, que solo miran respuestas y verificaciones
         import nint_prestamo as pr
-        prestamos = pr.validos(registros, red, nodos)
+        prestamos = pr.validos(registros, red, nodos, presta_firmante)
     retenidas = frozenset(retencion.get("retenidas", []))
     abiertas = frozenset(forzadas) | retenidas
     epocas_prev = anterior["epochs"] if anterior else []
@@ -501,7 +502,7 @@ def cerrados(registros: list, liq: dict) -> set:
     ids = {sha(s.canon(r)) for r in registros
            if (r.get("tipo") == "respuesta" and sha(s.canon(r)) not in pend)
            or (r.get("tipo") == "verificacion" and r.get("respuesta_sha256") not in pend)}
-    if any(r.get("tipo") == "prestamo" for r in registros):
+    if any(r.get("tipo") in ("prestamo", "asignacion_presta") for r in registros):
         import nint_prestamo as pr
         ids |= pr.papeles_cerrados(registros, pend, lambda r: sha(s.canon(r)))
     return ids
@@ -767,7 +768,8 @@ def main():
                                             bool(red_conf.get("liquidacion_corta")), referidos,
                                             json.loads(Path(a.textos_ia).read_text()).get("textos") if a.textos_ia else None,
                                             int(red_conf.get("min_clase", 1)), ret,
-                                            comite=red_conf.get("comite_nuevo"), pago_partido=bool(red_conf.get("pago_partido")))
+                                            comite=red_conf.get("comite_nuevo"), pago_partido=bool(red_conf.get("pago_partido")),
+                                            presta_firmante=red_conf.get("presta_firmante"))
         out = Path(a.salida); out.mkdir(parents=True, exist_ok=True)
         (out / "registros.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in registros))
         (out / "nodos.json").write_text(json.dumps(nodos, indent=1))
@@ -846,7 +848,8 @@ def main():
                                                    bool(red_conf.get("generador")), receta_propuesta(export),
                                                    motor_propuesto(export), bool(red_conf.get("liquidacion_corta")),
                                                    referidos, textos_propuestos(export), int(red_conf.get("min_clase", 1)), ret,
-                                                   comite=red_conf.get("comite_nuevo"), pago_partido=bool(red_conf.get("pago_partido")))
+                                                   comite=red_conf.get("comite_nuevo"), pago_partido=bool(red_conf.get("pago_partido")),
+                                            presta_firmante=red_conf.get("presta_firmante"))
         except ValueError as e:
             sys.exit(f"NO FIRMO: {e}")
         if canonical(export2) != canonical(export) or canonical(checkpoint2) != canonical(checkpoint):
