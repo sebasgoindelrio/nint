@@ -38,6 +38,11 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   GET  /v1/invitados/<clave>         {"total","segundo_nivel","entradas":[{"hora"}]}: quién entró con su código (sin claves)
   GET  /v1/saldo/<clave>             NINT del nodo: saldo, recibido por su trabajo, depósito propio y de arranque
   GET  /v1/motor                     motor de inferencia activo, versiones candidatas y sus votaciones
+  POST /v1/traslado                  {"tipo":"traslado","clave_publica","equipo","hora","firma"}: este nodo funciona
+                                     ahora en ese equipo (nint_copia); desde ahí solo se acepta su trabajo de ese equipo
+  GET  /v1/traslado/<clave>          {"equipo","hora"} del último traslado (o "equipo": null)
+  POST /v1/traspaso                  {"id","copia"}: copia cifrada de un nodo que espera a su equipo nuevo (1 hora)
+  GET  /v1/traspaso/<id>             la entrega una sola vez y la borra
 
 Uso: nint_buzon.py --conf /var/lib/nint-buzon/buzon.json
 buzon.json: {"puerto", "red": red.json, "nodos": nodos.json, "modelos": modelos.json,
@@ -57,6 +62,9 @@ MAX_PENDIENTES = 2000
 VOTACION_EPOCAS = 168      # = VotingEpochs de nint-cosmos/treasury_gov.go
 POR_MINUTO = 600           # peticiones por IP y minuto
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+EQUIPO_ID = re.compile(r"^[0-9a-f]{32}$")      # identificador al azar de una instalación (nint_copia)
+TRASPASO_ID = re.compile(r"^[0-9a-f]{32}$")
+TRASPASO_SEG = 3600                            # una copia para otro equipo espera como mucho 1 hora
 PAPEL_RETRASO = 900                     # s: cuánto puede tardar en llegar un papel de préstamo ya firmado
 NOMBRE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 DISTRIBUIDOS = {"instalar-nodo.sh", "instalar-nodo.ps1", "ciclo_nodo.py", "buzon.pem",
@@ -152,6 +160,13 @@ class Buzon:
         (self.datos / "escaladas").mkdir(parents=True, exist_ok=True, mode=0o755)
         (self.datos / "tesoreria").mkdir(parents=True, exist_ok=True, mode=0o755)
         (self.datos / "trabajos").mkdir(parents=True, exist_ok=True, mode=0o755)
+        (self.datos / "traslados").mkdir(parents=True, exist_ok=True, mode=0o755)
+        (self.datos / "traspasos").mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.traslados = {}
+        for f in (self.datos / "traslados").glob("*.json"):
+            t = leer_json(f, {}) or {}
+            if HEX64.match(f.stem) and t.get("equipo"):
+                self.traslados[f.stem] = t
         self.cerrojo = threading.Lock()
         self.vistos = set()
         for f in (self.datos / "publico").rglob("*.jsonl"):
@@ -742,10 +757,72 @@ class Buzon:
         return (bool(firmante) and pr.asignacion_valida(r, red["network"], firmante) and r["coordinador"] in red["nodos"]
                 and all(k in red["nodos"] for k in r["memorias"]))
 
-    def registros(self, cuerpo: bytes) -> tuple[int, dict]:
+    # ---- traslado de un nodo a otro equipo (nint_copia): nunca dos equipos con la misma llave
+    def traslado(self, d: dict) -> tuple[int, dict]:
+        k, eq, hora = str(d.get("clave_publica", "")), str(d.get("equipo", "")), str(d.get("hora", ""))
+        if d.get("tipo") != "traslado" or not HEX64.match(k) or not EQUIPO_ID.match(eq) or not firma_valida(d, k):
+            return 400, {"error": "traslado mal firmado"}
+        try:
+            t = dt.datetime.strptime(hora, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp()
+        except ValueError:
+            return 400, {"error": "hora no válida"}
+        if abs(t - time.time()) > 86400:
+            return 400, {"error": "la hora no cuadra con la de ahora"}
+        if k not in self.red()["nodos"]:
+            return 403, {"error": "el nodo todavía no está admitido"}
+        with self.cerrojo:
+            prev = self.traslados.get(k) or {}
+            if prev.get("equipo") == eq:
+                return 200, {"estado": "hecho", "equipo": eq, "hora": prev.get("hora")}
+            if prev.get("hora", "") >= hora:
+                return 409, {"error": "ya hay un traslado más reciente"}
+            fila = {k2: d[k2] for k2 in ("tipo", "clave_publica", "equipo", "hora", "firma")}
+            (self.datos / "traslados" / f"{k}.json").write_text(json.dumps(fila))
+            self.traslados[k] = fila
+        return 200, {"estado": "hecho", "equipo": eq, "hora": hora}
+
+    def estado_traslado(self, k: str) -> dict:
+        t = self.traslados.get(k) or {}
+        return {"equipo": t.get("equipo"), "hora": t.get("hora")}
+
+    def traspaso(self, d: dict) -> tuple[int, dict]:
+        i, copia = str(d.get("id", "")), d.get("copia")
+        if not TRASPASO_ID.match(i) or not isinstance(copia, dict) or copia.get("formato") != "nint-copia-nodo" \
+                or len(json.dumps(copia)) > 8192 or not HEX64.match(str(copia.get("clave_publica", ""))):
+            return 400, {"error": "traspaso no válido"}
+        if copia["clave_publica"] not in self.red()["nodos"]:
+            return 403, {"error": "el nodo todavía no está admitido"}
+        carpeta = self.datos / "traspasos"
+        with self.cerrojo:
+            for f in carpeta.glob("*.json"):            # los caducados se borran aquí
+                if f.stat().st_mtime < time.time() - TRASPASO_SEG:
+                    f.unlink(missing_ok=True)
+            if sum(1 for _ in carpeta.glob("*.json")) >= 500:
+                return 503, {"error": "demasiados traspasos pendientes"}
+            if (carpeta / f"{i}.json").exists():
+                return 409, {"error": "ese id ya existe"}
+            (carpeta / f"{i}.json").write_text(json.dumps(copia))
+        caduca = dt.datetime.fromtimestamp(time.time() + TRASPASO_SEG, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return 200, {"estado": "esperando", "caduca": caduca}
+
+    def recoger_traspaso(self, i: str) -> tuple[int, dict]:
+        if not TRASPASO_ID.match(i):
+            return 404, {"error": "no existe"}
+        f = self.datos / "traspasos" / f"{i}.json"
+        with self.cerrojo:
+            if not f.exists():
+                return 404, {"error": "no existe o ya se recogió"}
+            viejo = f.stat().st_mtime < time.time() - TRASPASO_SEG
+            copia = leer_json(f, None)
+            f.unlink(missing_ok=True)                  # una sola vez
+        if viejo or not isinstance(copia, dict):
+            return 410, {"error": "caducado"}
+        return 200, {"copia": copia}
+
+    def registros(self, cuerpo: bytes, equipo: str = "") -> tuple[int, dict]:
         red = self.red()
         nodos = red["nodos"]
-        ok, malos, repetidos = 0, 0, 0
+        ok, malos, repetidos, otro_equipo = 0, 0, 0, 0
         hoy = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
         lineas = []
         for l in cuerpo.decode("utf-8", "replace").splitlines():
@@ -765,6 +842,8 @@ class Buzon:
                 malos += 1; continue
             elif r["tipo"] == "prestamo" and not self.papel_de_prestamo(r, red):
                 malos += 1; continue
+            if k in self.traslados and self.traslados[k].get("equipo") != equipo:
+                otro_equipo += 1; continue           # este nodo ya funciona en otro equipo
             linea = json.dumps(r, ensure_ascii=False)
             h = hashlib.sha256(linea.encode()).hexdigest()
             if h in self.vistos:
@@ -779,7 +858,9 @@ class Buzon:
                 with (d / f"{hoy}.jsonl").open("a", encoding="utf-8") as fh:
                     fh.write(linea + "\n")
                 self.vistos.add(h); ok += 1
-        return 200, {"guardados": ok, "rechazados": malos, "repetidos": repetidos}
+        if otro_equipo and not (ok or malos or repetidos):
+            return 409, {"error": "este nodo funciona ahora en otro equipo", "trasladado": True}
+        return 200, {"guardados": ok, "rechazados": malos, "repetidos": repetidos, "otro_equipo": otro_equipo}
 
 
 def manejador(b: Buzon):
@@ -830,6 +911,10 @@ def manejador(b: Buzon):
                 return self.responder(404, {"error": "no existe"})
             if len(partes) == 3 and partes[:2] == ["v1", "alta"]:
                 return self.responder(200, b.estado_alta(partes[2]))
+            if len(partes) == 3 and partes[:2] == ["v1", "traslado"]:
+                return self.responder(200, b.estado_traslado(partes[2]))
+            if len(partes) == 3 and partes[:2] == ["v1", "traspaso"]:
+                return self.responder(*b.recoger_traspaso(partes[2]))
             if len(partes) == 3 and partes[:2] == ["v1", "delegacion"]:
                 return self.responder(200, b.estado_delegacion(partes[2]))
             if len(partes) == 3 and partes[:2] == ["v1", "invitados"]:
@@ -928,8 +1013,15 @@ def manejador(b: Buzon):
                 return self.responder(*b.escalada(d if isinstance(d, dict) else {}))
             if self.path.startswith("/v1/firmas/"):
                 return self.responder(*b.firma(self.path[len("/v1/firmas/"):], cuerpo))
+            if self.path in ("/v1/traslado", "/v1/traspaso"):
+                try:
+                    d = json.loads(cuerpo)
+                except ValueError:
+                    return self.responder(400, {"error": "JSON no válido"})
+                d = d if isinstance(d, dict) else {}
+                return self.responder(*(b.traslado(d) if self.path == "/v1/traslado" else b.traspaso(d)))
             if self.path == "/v1/registros":
-                return self.responder(*b.registros(cuerpo))
+                return self.responder(*b.registros(cuerpo, self.headers.get("X-NINT-Equipo", "")))
             self.responder(404, {"error": "ruta desconocida"})
     return H
 

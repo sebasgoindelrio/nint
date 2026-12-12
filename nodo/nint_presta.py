@@ -523,6 +523,9 @@ def revisar(config: Path, url_ordenes: str = URL_ORDENES):
             # App de la tienda sin llama.cpp: ni lee presta.json; solo deja el motivo.
             poner_estado(d, prestando=False, motivo="esta app no trae el trozo de llama.cpp (llegará con una versión de la tienda)")
             return
+        if (_dir(config) / "trasladado.json").exists():   # el nodo funciona ahora en otro equipo (nint_copia)
+            parar(config, "trasladado a otro equipo")
+            return
         o = leer_ordenes(url_ordenes)
         from nint_nodo import cargar_clave, publica
         pub = publica(cargar_clave(_dir(config) / "clave.pem"))
@@ -571,6 +574,9 @@ def vigia(config: Path, url_ordenes: str = URL_ORDENES, abrir=None) -> str:
     try:
         config = Path(config)
         d = _d(config)
+        if (_dir(config) / "trasladado.json").exists():
+            parar(config, "trasladado a otro equipo")
+            return "trasladado"
         f = d / "vigia.json"
         try:
             v = json.loads(f.read_text())

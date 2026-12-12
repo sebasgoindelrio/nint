@@ -71,7 +71,8 @@ for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_firm
 cp -X "$AQUI/NINT" "$APP/Contents/MacOS/NINT"; cp -X "$AQUI/actualizar.sh" "$AQUI/ciclo.sh" "$AQUI/vigia.sh" "$AQUI/ficheros" "$AQUI/desinstalar.sh" "$AQUI/comprobar-app.sh" "$R/"
 chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/vigia.sh" "$R/desinstalar.sh" "$R/comprobar-app.sh"
 # Ventana (0.4): la común (nint_ventana.py), su capa Mac y el logotipo dorado de la app de Windows.
-cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$NODO/nint_codigo_firmado.py" "$R/"; cp -X "$NODO/app-store/assets/icono-ventana.png" "$R/"
+# 0.7: nint_copia.py (Copia y traspaso del nodo) va con la ventana.
+cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$NODO/nint_codigo_firmado.py" "$NODO/nint_copia.py" "$R/"; cp -X "$NODO/app-store/assets/icono-ventana.png" "$R/"
 echo "$URL" > "$R/url"
 [ -f /Applications/Ollama.app/Contents/Resources/icon.icns ] || true
 cat > "$APP/Contents/Info.plist" <<P
