@@ -85,3 +85,24 @@ def test_huella_hueco_igual_que_recorrerlo():
 def test_args_ot():
     a = nt.args_ot({"coordinador": [0, 1], 50101: [1, 3]}, {"coordinador": "CPU", 50101: "RPC0[127.0.0.1:4000]"})
     assert a[:4] == ["-ot", r"blk\.(0)\.=CPU", "-ot", r"blk\.(1|2)\.=RPC0[127.0.0.1:4000]"]
+
+
+def test_reparto_con_trozos(tmp_path, monkeypatch):
+    import nint_reparto as nr
+    monkeypatch.setattr(nt, "UMBRAL_HUELLA", 1000)
+    g = tmp_path / "m.gguf"; gguf_mini(g)
+    modelo = {"nombre": "m", "gguf_url": str(g), "sha256": hashlib.sha256(g.read_bytes()).hexdigest(), "tamaño": g.stat().st_size}
+    man = nt.manifiesto(modelo)
+    f = tmp_path / "trozos.json"; f.write_text(json.dumps(man))
+    pc = nt.bytes_por_capa(man)[0] / 2 ** 30
+    gen = sum(t["b"] for t in man["tensores"] if nt.capa_de(t) is None) / 2 ** 30
+    tz = [{"puerto": 50101, "memoria_gb": pc * 1.5}, {"puerto": 50102, "memoria_gb": pc * 1.5}]
+    orden = {"prestamistas": {"aa": {"puerto": 50101}, "bb": {"puerto": 50102},
+                              "cc": {"papel": "coordinador", "trozos": tz}}}
+    conf = {"modelo": modelo, "coordinador": {"clave": "cc", "memoria_local_gb": gen + pc * 1.2},
+            "trozos": {"url": "https://nint.ch/descargas/trozos/m.json", "fichero": str(f)}}
+    o = nr.con_trozos(orden, conf)
+    p = o["prestamistas"]
+    assert p["cc"]["capas"] == [0, 1] and p["aa"]["capas"] == [1, 2] and p["bb"]["capas"] == [2, 3]
+    assert [x["capas"] for x in p["cc"]["trozos"]] == [[1, 2], [2, 3]]
+    assert p["aa"]["manifiesto"]["sha256"] == hashlib.sha256(f.read_bytes()).hexdigest()

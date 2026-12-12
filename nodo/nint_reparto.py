@@ -84,7 +84,32 @@ def publicar(conf: dict, llaves: Path = LLAVES, publico: Path = PUBLICO, llaves_
             "papel": "coordinador", "hasta": coord["hasta"], "modelo": m, "trozos": tz,
             **{k: coord[k] for k in ("memoria_local_gb", "contexto", "max_mbps", "carga_max_s") if k in coord}}
     _escribir(llaves_coord, "\n".join(filas_c) + "\n")
+    if conf.get("trozos") and coord.get("clave"):
+        orden = con_trozos(orden, conf)
     _escribir(publico, json.dumps(orden, indent=1, ensure_ascii=False))
+    return orden
+
+
+def con_trozos(orden: dict, conf: dict) -> dict:
+    """Modo por trozos (nint_trozos.py): cada nodo baja solo sus capas. conf["trozos"] = {"url": dirección
+    https pública del manifiesto, "fichero": su copia local}. Reparte capas seguidas según la memoria que
+    presta cada uno (en orden de puerto; el coordinador, las primeras con su memoria_local_gb) y pone en la
+    orden el manifiesto (url + sha256) y las capas de cada uno. Si no cabe, lanza (no se publica nada nuevo)."""
+    import hashlib
+    import nint_trozos as nt
+    datos = Path(conf["trozos"]["fichero"]).read_bytes()
+    man = json.loads(datos)
+    assert nt.manifiesto_valido(man), "manifiesto de trozos no válido"
+    assert man["pesos_sha256"] == nt.id_pesos(conf["modelo"]), "el manifiesto es de otro modelo"
+    ref = {"url": conf["trozos"]["url"], "sha256": hashlib.sha256(datos).hexdigest()}
+    coord = conf["coordinador"]
+    tz = orden["prestamistas"][coord["clave"]]["trozos"]
+    por_puerto = {int(v["puerto"]): k for k, v in orden["prestamistas"].items() if "puerto" in v}
+    asig = nt.asignar(man, [(x["puerto"], x["memoria_gb"]) for x in tz], float(coord.get("memoria_local_gb", 0)))
+    for x in tz:
+        x["capas"] = asig[x["puerto"]]
+        orden["prestamistas"][por_puerto[x["puerto"]]].update(manifiesto=ref, capas=asig[x["puerto"]])
+    orden["prestamistas"][coord["clave"]].update(manifiesto=ref, capas=asig["coordinador"])
     return orden
 
 
@@ -136,6 +161,14 @@ def elegir(conf: dict, nodos: dict, horas_prestamo: float = 24, ahora: float | N
     m = conf.get("modelo") or {}
     modelo_gb = (sum(p.get("tamaño", 0) for p in partes_modelo(m)) if m else 0) / 2 ** 30
     min_disco = max(MIN_DISCO_COORD_GB, modelo_gb + 4)
+    if conf.get("trozos"):   # por trozos, quien dirige solo guarda los pesos generales y sus capas
+        try:
+            import nint_trozos as nt
+            man = json.loads(Path(conf["trozos"]["fichero"]).read_text())
+            generales = sum(t["b"] for t in man["tensores"] if nt.capa_de(t) is None) / 2 ** 30
+            min_disco = generales + float((conf.get("coordinador") or {}).get("memoria_local_gb", 8)) + 4
+        except (OSError, ValueError, KeyError):
+            pass
     min_ram = float(conf.get("min_ram_gb", 8))
     # Solo quien de verdad puede (los nodos lo declaran en sus registros, "presta"): dirigir pide llama-server
     # y prestar pide el trozo (la app de la tienda sin la 0.1.7 no trae ninguno; Linux viejo no tiene nint_presta).
