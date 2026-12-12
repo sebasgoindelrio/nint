@@ -25,6 +25,7 @@ import nint_ventana as V                                # noqa: E402
 PLATAFORMA = "mac"
 DATA = Path(os.environ.get("NINT_DATOS") or Path.home() / "Library/Application Support/NINT")
 C, CONF, DATOS = DATA / "codigo", DATA / "nodo.json", DATA / "datos"
+DIR_NODO = DATA                        # nodo.json: su "idioma" elige el idioma de los hallazgos
 ESTADO, AJUSTES = DATA / "estado-app.json", DATA / "ajustes.json"
 PAUSA, SOLO_ENCHUFADO = DATA / "pausa", DATA / "solo-enchufado"
 # Prestar memoria: encendido por defecto; «no-prestar» (lo miran nint_presta y vigia.sh) lo apaga.
