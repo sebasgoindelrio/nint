@@ -727,7 +727,9 @@ def main():
         desde = (json.loads(Path(a.red_conf).read_text()) if a.red_conf else {}).get("registros_desde")
         if desde:   # red relanzada: el trabajo de antes de su génesis no se paga en ella (se filtra antes de
             # seleccionar, para que no queden verificaciones de respuestas de antes, que el firmante rechaza)
-            registros = [r for r in registros if str(r.get("hora", "")) >= desde]
+            # (los papeles y asignaciones de préstamo no llevan "hora": ya van firmados para esta red)
+            registros = [r for r in registros if r.get("tipo") in ("prestamo", "asignacion_presta")
+                         or str(r.get("hora", "")) >= desde]
         registros = seleccionar(registros, ya)
         modelos = json.loads(Path(a.modelos).read_text())
         altas = leer_carpeta(a.altas)

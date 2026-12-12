@@ -26,7 +26,7 @@ las capas según la memoria que presta cada uno (-ts). Las preguntas de auditor�
   estado    qué está haciendo
   parar     apaga el préstamo
 """
-import argparse, base64, json, os, platform, shutil, signal, socket, subprocess, sys, time, urllib.request
+import argparse, base64, json, os, platform, shutil, signal, socket, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -487,6 +487,148 @@ def revisar(config: Path, url_ordenes: str = URL_ORDENES):
             pass
 
 
+VIGIA_CADA = 60   # s: como mucho una consulta a presta.json por minuto
+
+
+def vigia(config: Path, url_ordenes: str = URL_ORDENES, abrir=None) -> str:
+    """Consulta barata (cada minuto, aparte del ciclo de 20 min): pide presta.json con If-None-Match /
+    If-Modified-Since; si el servidor dice «sin cambios» (304) y nada local cambió, no hace nada más. Si la
+    orden cambió, o hay una orden para este equipo y su proceso de fondo no está vivo, llama a revisar().
+    Devuelve qué hizo: "pronto", "igual", "revisado", "sin_red". Nunca lanza excepciones."""
+    try:
+        config = Path(config)
+        d = _d(config)
+        f = d / "vigia.json"
+        try:
+            v = json.loads(f.read_text())
+        except (OSError, ValueError):
+            v = {}
+        if ahora() - float(v.get("hora", 0)) < VIGIA_CADA - 2:
+            return "pronto"
+        v["hora"] = ahora()
+        cab = {"User-Agent": "nint-nodo"}
+        if v.get("etag"):
+            cab["If-None-Match"] = v["etag"]
+        if v.get("modificado"):
+            cab["If-Modified-Since"] = v["modificado"]
+        if abrir is None:
+            try:
+                import nint_motor as mo
+                ctx = mo._ctx()
+            except ImportError:
+                import ssl; ctx = ssl.create_default_context()
+            abrir = lambda req: urllib.request.urlopen(req, timeout=20, context=ctx)
+        cambio = False
+        try:
+            with abrir(urllib.request.Request(url_ordenes, headers=cab)) as r:
+                cuerpo = r.read()
+                h = r.headers
+            cambio = cuerpo != (d / "vigia.ultimo").read_bytes() if (d / "vigia.ultimo").exists() else True
+            (d / "vigia.ultimo").write_bytes(cuerpo)
+            v["etag"], v["modificado"] = h.get("ETag"), h.get("Last-Modified")
+        except urllib.error.HTTPError as e:
+            if e.code != 304:
+                f.write_text(json.dumps(v)); return "sin_red"
+        except Exception:
+            f.write_text(json.dumps(v)); return "sin_red"
+        f.write_text(json.dumps(v))
+        hace_falta = cambio
+        if not hace_falta:   # sin cambios: ¿hay orden para mí y el fondo no está vivo (p. ej. se cayó)?
+            try:
+                o = json.loads((d / "vigia.ultimo").read_text())
+                from nint_nodo import cargar_clave, publica
+                hace_falta = (mi_orden(o, publica(cargar_clave(_dir(config) / "clave.pem"))) is not None
+                              and not _vivo(pid_fondo(d)))
+            except Exception:
+                hace_falta = False
+        if not hace_falta:
+            return "igual"
+        revisar(config, url_ordenes)
+        return "revisado"
+    except Exception as exc:
+        try:
+            registrar(_d(Path(config)), f"vigia: {type(exc).__name__}: {exc}")
+        except Exception:
+            pass
+        return "sin_red"
+
+
+def datos_papel(o: dict, pub: str) -> dict | None:
+    """Lo que este equipo firmaría con la orden vigente: para qué coordinador, qué modelo y cuánta memoria.
+    None si la orden no tiene un coordinador que use el trozo de este equipo."""
+    orden = mi_orden(o, pub)
+    if orden is None or es_coordinador(orden):
+        return None
+    puerto = int(orden["puerto"])
+    for coord, c in sorted((o.get("prestamistas") or {}).items()):
+        if not es_coordinador(c) or mi_orden(o, coord) is None:
+            continue
+        gb = dict(trozos_de(c)).get(puerto)
+        if gb is None or int(gb) < 1:
+            continue
+        sh = [p["sha256"] for p in partes_modelo(c["modelo"])]
+        import hashlib   # como nint_auditoria_partida.modelo_de_orden
+        pesos = sh[0] if len(sh) == 1 else hashlib.sha256(":".join(sh).encode()).hexdigest()
+        return {"coordinador": coord, "pesos_sha256": pesos, "memoria_gb": int(gb),
+                "memoria_coordinador_gb": int(c.get("memoria_local_gb", 0)),
+                "hasta": int(min(float(orden["hasta"]), float(c["hasta"])))}
+    return None
+
+
+def firmar_papel(config: Path, o: dict, url: str | None = None, abrir=None) -> str:
+    """Papel de préstamo (nint_prestamo.py): lo firma este nodo y lo sube al buzón mientras presta, y otra vez
+    solo si cambia el coordinador, el modelo, la memoria o el plazo. Solo en una red que pague el modelo
+    partido ("pago_partido" en /v1/red). Si el envío falla se reintenta con el MISMO papel, sin adelantar ni
+    atrasar la hora. Devuelve "no_paga", "nada", "igual", "enviado" o "reintentar"; nunca lanza excepciones."""
+    d = _d(Path(config))
+    try:
+        from nint_nodo import cargar_clave, publica
+        import nint_prestamo as pr
+        url = (url or URL_ORDENES.split("/descargas/")[0]).rstrip("/")
+        if abrir is None:
+            try:
+                import nint_motor as mo
+                ctx = mo._ctx()
+            except ImportError:
+                import ssl; ctx = ssl.create_default_context()
+            abrir = lambda req: urllib.request.urlopen(req, timeout=30, context=ctx)
+        clave = cargar_clave(_dir(Path(config)) / "clave.pem")
+        que = datos_papel(o, publica(clave))
+        if que is None:
+            return "nada"
+        f = d / "papel.json"
+        try:
+            g = json.loads(f.read_text())
+        except (OSError, ValueError):
+            g = {}
+        if g.get("que") == que and g.get("enviado"):
+            return "igual"
+        with abrir(urllib.request.Request(url + "/v1/red", headers={"User-Agent": "nint-nodo"})) as r:
+            red = json.loads(r.read())
+        if red.get("pago_partido") is not True:
+            return "no_paga"
+        if g.get("que") != que or g.get("papel", {}).get("red") != red["network"]:
+            t = int(ahora())
+            if que["hasta"] <= t:
+                return "nada"
+            g = {"que": que, "papel": pr.papel(clave, red["network"], que["coordinador"], que["pesos_sha256"],
+                                               que["memoria_gb"], que["memoria_coordinador_gb"], t, que["hasta"])}
+            f.write_text(json.dumps(g))
+        with abrir(urllib.request.Request(url + "/v1/registros", data=json.dumps(g["papel"], ensure_ascii=False).encode(),
+                                          headers={"Content-Type": "application/x-ndjson", "User-Agent": "nint-nodo"})) as r:
+            res = json.loads(r.read())
+        if res.get("guardados", 0) + res.get("repetidos", 0) < 1:
+            registrar(d, "el buzón no aceptó el papel del préstamo; se reintenta")
+            return "reintentar"
+        g["enviado"] = True
+        f.write_text(json.dumps(g))
+        registrar(d, f"papel del préstamo firmado y enviado: {que['memoria_gb']} GB")
+        return "enviado"
+    except Exception as exc:
+        registrar(d, f"papel del préstamo: {type(exc).__name__}: {exc}; se reintenta")
+        return "reintentar"
+
+
 def servir(config: Path, url_ordenes: str = URL_ORDENES):
     d = _d(config)
     (d / "fondo.pid").write_text(str(os.getpid()))
@@ -530,7 +672,7 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
         podar_cache(cache / "rpc", float(o.get("cache_max_gb", 30)))
         local = puerto_libre()
         env = dict(os.environ, LLAMA_CACHE=str(cache))
-        fallos, ultima_lectura = 0, ahora()
+        fallos, ultima_lectura, papel_desde = 0, ahora(), 0
         poner_estado(d, prestando=True, desde=int(ahora()), puerto=int(orden["puerto"]), motivo="")
         while not fin["ya"]:
             if procs["rpc"] is None or procs["rpc"].poll() is not None:
@@ -568,8 +710,12 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                 o2 = leer_ordenes(url_ordenes)
                 if o2 is not None and not mi_orden(o2, pub):
                     registrar(d, "la red ya no pide memoria a este equipo"); break
+                o = o2 or o      # plazo renovado o reparto nuevo: pide papel nuevo
                 if procs["ssh"] and procs["ssh"].poll() is None and procs["rpc"].poll() is None:
                     fallos = 0
+            # Presta de verdad (trozo y túnel vivos desde hace un minuto): firma el papel para cobrar.
+            if all(p and p.poll() is None for p in procs.values()) and ahora() >= papel_desde:
+                papel_desde = ahora() + (REVISAR_CADA if firmar_papel(config, o, url_ordenes.split("/descargas/")[0]) != "enviado" else 0)
             poner_estado(d, prestando=True)
     except Exception as exc:
         registrar(d, f"servir: {type(exc).__name__}: {exc}")
@@ -718,6 +864,7 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
         except OSError:
             pass
     procs = {}
+    procs_aparte = {}   # los que pueden terminar sin que el coordinador pare (la auditoría)
     fin = {"ya": False}
 
     def apagar(*_):
@@ -727,7 +874,7 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
         signal.signal(signal.SIGINT, apagar)
 
     def matar(n):
-        p = procs.pop(n, None)
+        p = procs.pop(n, None) or procs_aparte.pop(n, None)
         if p and p.poll() is None:
             p.terminate()
             try:
@@ -850,6 +997,15 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             return
         registrar(d, f"llama-server listo en {url} ({ahora() - t0:.0f} s de carga, {len(nombres)} dispositivos)")
         poner_estado(d, listo=True, prestando=True, motivo="", carga_s=round(ahora() - t0, 1))
+        # Auditoría del modelo partido (nint_auditoria_partida.py, reanudable): se lanza una vez por carga, en
+        # otro proceso; si termina o se cae, el coordinador sigue sirviendo. Sus resultados se quedan en disco.
+        (d / "orden-coordinador.json").write_text(json.dumps({**orden, "publicado": o.get("publicado")}, ensure_ascii=False))
+        aud = auditor(d, cfg.get("archivos_url")) if orden.get("auditar", True) and not cfg.get("no_auditar_partido") else None
+        if aud:
+            entorno = dict(os.environ, PYTHONPATH=os.pathsep.join([str(Path(__file__).resolve().parent), os.environ.get("PYTHONPATH", "")]))
+            procs_aparte["auditoria"] = subprocess.Popen([sys.executable, str(aud), "todo", "--config", str(Path(config).resolve())],
+                                                         stdin=subprocess.DEVNULL, stdout=open(d / "auditoria.log", "ab"),
+                                                         stderr=subprocess.STDOUT, cwd=str(d), env=entorno)
 
         ultima = ahora()
         while not fin["ya"]:
@@ -866,17 +1022,53 @@ def coordinar(config: Path, url_ordenes: str = URL_ORDENES, orden_fija: dict | N
             if not orden_fija and ahora() - ultima > REVISAR_CADA:
                 ultima = ahora()
                 o2 = leer_ordenes(url_ordenes)
-                if o2 is not None and mi_orden(o2, pub) != orden:
+                sin_hasta = lambda x: x and {k: v for k, v in x.items() if k != "hasta"}   # renovar el plazo no reinicia
+                if o2 is not None and sin_hasta(mi_orden(o2, pub)) != sin_hasta(orden):
                     registrar(d, "la red cambió la orden del coordinador"); break
             poner_estado(d, listo=True)
     except Exception as exc:
         registrar(d, f"coordinar: {type(exc).__name__}: {exc}")
         poner_estado(d, motivo=f"{exc}")
     finally:
-        matar("llama"); matar("rpc_local"); matar("ssh")
+        matar("auditoria"); matar("llama"); matar("rpc_local"); matar("ssh")
         if pid_fondo(d) == os.getpid():
             (d / "fondo.pid").unlink(missing_ok=True)
         poner_estado(d, prestando=False, listo=False)
+
+
+AUDITORIA = ("nint_auditoria_partida.py", "experimento_controlado.py")
+
+
+def auditor(d: Path, base: str | None = None) -> Path | None:
+    """El auditor del modelo partido: junto a este fichero o, si no, bajado del buzón (/archivos/) y comprobado
+    contra su SHA256SUMS, en d/auditoria-codigo/. None si no se puede (el coordinador sirve igual)."""
+    aqui = Path(__file__).resolve().parent
+    if all((aqui / n).exists() for n in AUDITORIA):
+        return aqui / AUDITORIA[0]
+    import hashlib
+    base = base or URL_ORDENES.split("/descargas/")[0]
+    try:
+        import nint_motor as mo
+        ctx = mo._ctx()
+    except ImportError:
+        import ssl; ctx = ssl.create_default_context()
+    dest = d / "auditoria-codigo"; dest.mkdir(exist_ok=True)
+    try:
+        def bajar(n):
+            req = urllib.request.Request(f"{base}/archivos/{n}", headers={"User-Agent": "nint-nodo"})
+            with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+                return r.read()
+        sumas = {l.split()[-1].lstrip("*"): l.split()[0] for l in bajar("SHA256SUMS").decode().splitlines() if len(l.split()) == 2}
+        for n in AUDITORIA:
+            x = bajar(n)
+            if hashlib.sha256(x).hexdigest() != sumas.get(n):
+                registrar(d, f"auditoría: {n} del buzón no cuadra con SHA256SUMS; no se audita")
+                return None
+            (dest / n).write_bytes(x)
+        return dest / AUDITORIA[0]
+    except Exception as exc:
+        registrar(d, f"auditoría: no se pudo bajar el auditor ({type(exc).__name__}: {exc})")
+        return None
 
 
 def probar(config: Path, pregunta: str = "Di en una frase qué es la memoria de un ordenador.", n: int = 32) -> dict:
@@ -899,7 +1091,7 @@ def probar(config: Path, pregunta: str = "Di en una frase qué es la memoria de 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("orden", choices=("revisar", "servir", "coordinar", "probar", "estado", "parar"))
+    ap.add_argument("orden", choices=("revisar", "vigia", "servir", "coordinar", "probar", "estado", "parar"))
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--ordenes", default=URL_ORDENES, help="(pruebas) otra dirección para presta.json")
     ap.add_argument("--orden-fija", type=Path, help="(pruebas, con coordinar) presta.json local en vez de la red")
@@ -908,6 +1100,8 @@ def main():
     a = ap.parse_args()
     if a.orden == "revisar":
         revisar(a.config, a.ordenes)
+    elif a.orden == "vigia":
+        print(vigia(a.config, a.ordenes))
     elif a.orden == "servir":
         servir(a.config, a.ordenes)
     elif a.orden == "coordinar":

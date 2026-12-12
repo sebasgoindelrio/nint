@@ -54,6 +54,7 @@ MAX_PENDIENTES = 2000
 VOTACION_EPOCAS = 168      # = VotingEpochs de nint-cosmos/treasury_gov.go
 POR_MINUTO = 600           # peticiones por IP y minuto
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+PAPEL_RETRASO = 900                     # s: cuánto puede tardar en llegar un papel de préstamo ya firmado
 NOMBRE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 DISTRIBUIDOS = {"instalar-nodo.sh", "instalar-nodo.ps1", "ciclo_nodo.py", "buzon.pem",
                 "instalar-firmante.sh", "instalar-firmante.ps1", "nint_epoca.py", "nint_sorteo.py", "nint_firmante.py",
@@ -163,7 +164,8 @@ class Buzon:
         return {"network": red.get("network"), "chain_id": red.get("chain_id"),
                 "nodos": {k: nombres.get(k, k[:16]) for k in sorted(nodos)},
                 "modelos": leer_json(Path(self.conf["modelos"]), {}).get("modelos", []),
-                "modelos_laboratorio": self.modelos_laboratorio(), "nuevos_7d": self.nuevos_7d()}
+                "modelos_laboratorio": self.modelos_laboratorio(), "nuevos_7d": self.nuevos_7d(),
+                **({"pago_partido": True} if red.get("pago_partido") is True else {})}
 
     def modelos_laboratorio(self) -> list:
         """Modelos de laboratorios con trabajo abierto en la última época liquidada (se auditan enteros)."""
@@ -684,8 +686,37 @@ class Buzon:
             return {"estado": "hecho", "cuenta": c}
         return {"estado": "pendiente" if HEX64.match(k) and (self.datos / "reclamos" / f"{k}.json").exists() else "ninguno"}
 
+    def papel_de_prestamo(self, r: dict, red: dict, ahora: float | None = None) -> bool:
+        """Un papel de préstamo (nint_prestamo.py) solo entra si la red paga el modelo partido y coincide con
+        el reparto publicado ahora: quien firma tiene de verdad un trozo de ese coordinador y ese modelo, no
+        declara más memoria de la asignada y la ventana ni es de antes ni pasa del plazo. Cuánto cobra lo
+        dice la asignación de la red, no este papel."""
+        if red.get("pago_partido") is not True:
+            return False
+        import time
+        import nint_prestamo as pr
+        import nint_presta as P
+        if not pr.papel_valido(r, red["network"], red["nodos"]):
+            return False
+        o = leer_json(Path(self.conf.get("presta_publico", "/var/www/nint-descargas/presta.json")), {})
+        que = P.datos_papel(o, r["clave_publica"])
+        ahora = ahora or time.time()
+        return (que is not None and all(r[k] == que[k] for k in ("coordinador", "pesos_sha256", "memoria_coordinador_gb"))
+                and r["memoria_gb"] <= que["memoria_gb"] and r["hasta"] <= que["hasta"]
+                and ahora - PAPEL_RETRASO <= r["desde"] <= ahora + 120)
+
+    def asignacion_de_la_red(self, r: dict, red: dict) -> bool:
+        """Quién prestó cuánto a quién, firmado por la red (red.json "presta_firmante")."""
+        if red.get("pago_partido") is not True:
+            return False
+        import nint_prestamo as pr
+        firmante = leer_json(Path(self.conf["red"]), {}).get("presta_firmante")
+        return (bool(firmante) and pr.asignacion_valida(r, red["network"], firmante) and r["coordinador"] in red["nodos"]
+                and all(k in red["nodos"] for k in r["memorias"]))
+
     def registros(self, cuerpo: bytes) -> tuple[int, dict]:
-        nodos = self.red()["nodos"]
+        red = self.red()
+        nodos = red["nodos"]
         ok, malos, repetidos = 0, 0, 0
         hoy = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
         lineas = []
@@ -698,7 +729,13 @@ class Buzon:
             except ValueError:
                 malos += 1; continue
             k = r.get("clave_publica") if isinstance(r, dict) else None
-            if k not in nodos or r.get("tipo") not in ("respuesta", "verificacion") or not firma_valida(r, k):
+            if isinstance(r, dict) and r.get("tipo") == "asignacion_presta":   # la firma la red, no un nodo
+                if not self.asignacion_de_la_red(r, red):
+                    malos += 1; continue
+                k = "asignaciones"
+            elif k not in nodos or r.get("tipo") not in ("respuesta", "verificacion", "prestamo") or not firma_valida(r, k):
+                malos += 1; continue
+            elif r["tipo"] == "prestamo" and not self.papel_de_prestamo(r, red):
                 malos += 1; continue
             linea = json.dumps(r, ensure_ascii=False)
             h = hashlib.sha256(linea.encode()).hexdigest()
