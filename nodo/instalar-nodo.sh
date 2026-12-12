@@ -1,6 +1,7 @@
 #!/bin/bash
 # Instalador de un nodo NINT (Mac o Linux). Un solo comando:
-#   curl -fsSL https://SERVIDOR-NINT/instalar.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/nint-node/nint/main/nodo/instalar-nodo.sh | bash
+# (desde GitHub, no desde el servidor: así ni el instalador ni su verificador dependen del servidor)
 # (HTTPS con certificado de Let's Encrypt para la IP del buzón)
 # Qué hace: instala Ollama si falta, descarga el modelo fijado por la red, crea una clave propia del
 # nodo (se queda en este equipo), pide el alta en la red y deja el nodo trabajando cada 20 minutos
@@ -13,6 +14,17 @@ MODELO="qwen2.5:1.5b-instruct"
 SO="$(uname -s)"
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 falla() { printf '\nNo se pudo instalar: %s\n' "$*" >&2; exit 1; }
+# Firma (12 dic 2026): la lista de huellas solo vale si va firmada con la llave de código de NINT, que no
+# está en el servidor. El verificador va fijado aquí por su huella (lleva dentro la llave pública), así que
+# un servidor tomado no puede colar ni el verificador ni la lista. Usa Python sin bibliotecas extra.
+VERIF_SHA="7536700e0abe3de6a19d3319b079e37f373594be268c615c47f6d1dbb450a168"
+comprobar_firma() {  # $1 = carpeta con SHA256SUMS.nuevo, SHA256SUMS.firma.nuevo y nint_codigo_firmado.py.nuevo
+  local real; real="$( (shasum -a 256 "$1/nint_codigo_firmado.py.nuevo" 2>/dev/null || sha256sum "$1/nint_codigo_firmado.py.nuevo") | awk '{print $1}')"
+  [ "$real" = "$VERIF_SHA" ] || falla "el verificador de firmas descargado no es el esperado"
+  mkdir -p "$1/datos"
+  "$PYBASE" -I "$1/nint_codigo_firmado.py.nuevo" verificar "$1/SHA256SUMS.nuevo" "$1/SHA256SUMS.firma.nuevo" --estado "$1/datos/codigo-serie" >/dev/null \
+    || falla "la lista de huellas no lleva una firma válida de NINT: no se instala nada"
+}
 
 case "$SO" in
   Darwin) DIR="$HOME/Library/NINT-nodo" ;;
@@ -51,6 +63,9 @@ say "3/6 Modelo $MODELO (unos 1 GB, solo la primera vez)"
 say "4/6 Programa del nodo"
 mkdir -p "$DIR/datos"; chmod 700 "$DIR"
 bajar -o "$DIR/SHA256SUMS.nuevo" "$URL/archivos/SHA256SUMS" || falla "no se pudo descargar SHA256SUMS de $URL"
+bajar -o "$DIR/SHA256SUMS.firma.nuevo" "$URL/archivos/SHA256SUMS.firma" || falla "no se pudo descargar SHA256SUMS.firma de $URL"
+bajar -o "$DIR/nint_codigo_firmado.py.nuevo" "$URL/archivos/nint_codigo_firmado.py" || falla "no se pudo descargar el verificador de $URL"
+comprobar_firma "$DIR"
 # Lo fijo y, además, todo módulo del nodo (nint_*.py) que publique la red: p. ej. nint_presta.py (prestar memoria).
 FICHEROS="$(printf '%s\n' nint_nodo.py nint_enlace.py nint_escalada.py nint_tesoreria.py nint_generador.py nint_generador_ia.py nint_motor.py nint_policy_v2.py casos.json modelos.json ciclo-nodo.sh $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$DIR/SHA256SUMS.nuevo") | sort -u | tr '\n' ' ')"
 for f in $FICHEROS; do
@@ -61,7 +76,8 @@ done
     real="$( (shasum -a 256 "$f.nuevo" 2>/dev/null || sha256sum "$f.nuevo") | awk '{print $1}')"
     [ -n "$esperado" ] && [ "$esperado" = "$real" ] || { echo "huella distinta: $f" >&2; exit 1; }
   done ) || falla "un fichero descargado no coincide con su huella"
-for f in $FICHEROS SHA256SUMS; do mv "$DIR/$f.nuevo" "$DIR/$f"; done
+for f in $FICHEROS SHA256SUMS SHA256SUMS.firma; do mv "$DIR/$f.nuevo" "$DIR/$f"; done
+[ -f "$DIR/nint_codigo_firmado.py.nuevo" ] && mv "$DIR/nint_codigo_firmado.py.nuevo" "$DIR/nint_codigo_firmado.py"
 chmod 700 "$DIR/ciclo-nodo.sh"
 echo "$URL" > "$DIR/url"
 [ -x "$DIR/venv/bin/python" ] || "$PYBASE" -m venv "$DIR/venv"
