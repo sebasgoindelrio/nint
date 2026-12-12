@@ -157,13 +157,15 @@ def asignado(faro: str, rid: str, elegibles: list, intento: int):
 
 def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, modelos: dict, forzadas=frozenset(),
              min_clase: int = 1, epoca: int = 0, origen=None, retenidas=frozenset(), duenos=None,
-             panel: bool = False) -> dict:
+             panel: bool = False, prestamos=None) -> dict:
     """forzadas: respuestas que quedaron pendientes en la muestra de una época anterior: siguen en la
     muestra aunque el faro nuevo no las elija (si no, bastaría esperar a otra época para librarse).
     min_clase >= 2 activa la v0.4.3; origen: id -> [época, faro] en que entró en la muestra;
     retenidas: respuestas válidas retenidas en épocas anteriores (v0.4.3);
     duenos: clave -> cuenta de cobro (ver duenos_de); None = sin regla de mismo dueño;
-    panel: v0.5, una clase sin quórum se revisa con un panel mixto de 3 (ver arriba)."""
+    panel: v0.5, una clase sin quórum se revisa con un panel mixto de 3 (ver arriba);
+    prestamos: papeles de préstamo ya validados (nint_prestamo.validos), solo en la red definitiva: la U de
+    una respuesta partida válida se reparte entre coordinador y prestadores. None = sin reparto (piloto)."""
     origen = dict(origen or {})
     v043 = min_clase >= 2
     dueno = (lambda k: duenos.get(k) or k) if duenos is not None else (lambda k: k)
@@ -266,6 +268,11 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
         estado[rid] = {"autor": autor, "u": u, "muestra": muestra, "completo": completo, "decision": decision, "disputa": disputa}
         if verificador:
             estado[rid]["verificador"] = verificador
+        if prestamos is not None:
+            import nint_prestamo as pr
+            w = pr.pesos(r, prestamos)
+            if w:
+                estado[rid]["reparto"] = w
     if v043:   # retención: un nodo con muestra pendiente no cobra nada hasta que se decida
         con_pendiente = {e["autor"] for e in estado.values() if e["decision"] == "pendiente" and e["muestra"]}
         for e in estado.values():
@@ -274,7 +281,9 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
     for rid, e in estado.items():
         autor, u = e["autor"], e["u"]
         if e["decision"] == "valida":
-            credits[autor] = credits.get(autor, 0) + u
+            for k, x in repartir(e).items():
+                credits[k] = credits.get(k, 0) + x
+                activos.add(k)
         elif e["decision"] == "falta":
             fines[autor] = fines.get(autor, 0) + u * (MULTA_COMPLETO if e["completo"] else MULTA_NORMAL)
         if e["decision"] in ("valida", "pendiente", "retenida"):
@@ -290,6 +299,14 @@ def liquidar(respuestas: list, verificaciones: list, faro: str, nodos: dict, mod
             "retenidas": sorted(rid for rid, e in estado.items() if e["decision"] == "retenida"),
             "asignaciones": {rid: e["verificador"] for rid, e in sorted(estado.items())
                              if e["decision"] == "pendiente" and e.get("verificador")}}
+
+
+def repartir(e: dict) -> dict:
+    """Quién cobra la U de una respuesta válida: el autor, o autor y prestadores si fue partida."""
+    if e.get("reparto"):
+        import nint_prestamo as pr
+        return pr.dividir(e["u"], e["reparto"], e["autor"])
+    return {e["autor"]: e["u"]}
 
 
 def leer(dirs):
