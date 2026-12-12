@@ -1,4 +1,4 @@
-"""NINT para la Microsoft Store (Windows 10/11, 64 bits). Versión 0.1.7.
+"""NINT para la Microsoft Store (Windows 10/11, 64 bits). Versión 0.1.8.
 
 Dos modos del mismo programa, los dos sin consola:
   pythonw -m nint_store           ventana: estado del nodo, números, invitación, pausa y ajustes
@@ -6,8 +6,11 @@ Dos modos del mismo programa, los dos sin consola:
                                   (tarea de inicio del paquete) o la propia ventana si no está vivo
 
 Normas de la tienda que se respetan:
-  - el código del nodo va dentro del paquete y solo cambia con una versión nueva de la tienda
-    (nunca se baja código del servidor de la red);
+  - el código del nodo va dentro del paquete y solo cambia con una versión nueva de la tienda: la app
+    no baja ni ejecuta código del servidor de la red (desde la 0.1.8; la 0.1.5-0.1.7 sí lo hacían). En cada
+    ciclo, la copia de trabajo (DATA/codigo) se rehace igual a la del paquete;
+  - de la red solo llegan datos: la lista de modelos (aceptada solo si va firmada con la llave de código
+    de NINT, que no está en el servidor), las pruebas y las épocas que se comprueban;
   - no baja ni ejecuta otros programas: el motor del modelo (Ollama) viene en el paquete y la red solo
     le manda datos (el modelo, fijado por su sha256);
   - no tiene cartera, no habla de recompensas ni maneja dinero: pone a prueba modelos de IA abiertos,
@@ -18,9 +21,12 @@ claros con «copiar diagnóstico», como máximo medio procesador, pausa con bat
 enchufado, si se elige), espera al azar antes de la primera descarga del modelo y horas locales.
 
 Novedades de la 0.1.7: tarjeta gráfica (Vulkan: NVIDIA, AMD e Intel) para el motor, con vuelta sola al
-procesador si la tarjeta da error en este equipo; y «prestar memoria a la red» (casilla en Ajustes, marcada
-por defecto): el trozo oficial de llama.cpp viene en el paquete (carpeta trozo) y nint_presta lo usa solo cuando la
-red se lo pide a este equipo.
+procesador si la tarjeta da error en este equipo; y «prestar memoria a la red»: el trozo oficial de llama.cpp viene
+en el paquete (carpeta trozo) y nint_presta lo usa solo cuando la red se lo pide a este equipo.
+
+Novedades de la 0.1.8: se acabó la puesta al día del código desde el servidor (solo la tienda cambia el
+programa); el firmante del comité también usa solo el código del paquete; «prestar memoria» sigue encendido
+por defecto, pero ahora la ventana lo avisa una vez a la vista, con un botón para apagarlo.
 """
 import datetime as dt
 import json
@@ -47,7 +53,7 @@ ICONO = PAQ / "assets" / "icono-ventana.png"
 DATA = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "NINT-Store"
 CONF = DATA / "nodo.json"
 DATOS = DATA / "datos"
-C = DATA / "codigo"                                     # código del nodo en uso: se pone al día solo (0.1.5)
+C = DATA / "codigo"                                     # copia de trabajo del código del paquete (igual que él)
 LOG = DATOS / "ciclo.log"
 MOTOR_LOG = DATOS / "motor.log"
 ESTADO = DATA / "estado-app.json"
@@ -59,7 +65,7 @@ OL = "http://127.0.0.1:11436"
 PUERTO_UNICO = 11437                                   # un solo proceso de fondo a la vez
 CADA = 20 * 60
 FIRMA = DATA / "firmante"                               # firmante del comité (0.1.4): su llave y sus épocas
-FIRMA_COD = FIRMA / "codigo"                            # su código: copia escribible que se pone al día sola
+FIRMA_COD = FIRMA / "codigo"                            # su código: copia del paquete (0.1.8: no se pone al día sola)
 FIRMA_CADA = 10 * 60
 RAM_MIN_NODO = 6                                        # GB: por debajo, "solo firmante" (no baja el modelo)
 FIRMA_CODIGO = ("nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
@@ -254,19 +260,28 @@ def cabe(m: dict) -> bool:
     return round(ram_total_gb()) >= float(m.get("min_ram_gb") or 0)
 
 
+def sumas_firmadas() -> dict:
+    """Huellas del buzón solo si SHA256SUMS va firmado con la llave de código de NINT (nint_codigo_firmado.py,
+    dentro del paquete, con la llave pública escrita). Un servidor tomado no puede fabricar esa firma."""
+    if str(C_PAQUETE) not in sys.path:
+        sys.path.insert(0, str(C_PAQUETE))
+    import nint_codigo_firmado as F
+    return F.bajar_sumas_firmadas(URL, DATA / "codigo-serie")
+
+
 def poner_al_dia_modelos():
-    """La lista de modelos se baja del buzón como dato (comprobada contra SHA256SUMS) y se guarda solo con
-    los que caben en este equipo. Sin red o con huella distinta se usa la última buena o la del paquete."""
+    """La lista de modelos se baja del buzón como DATO (no es código: nombres de modelos abiertos y la huella de
+    sus pesos), solo si SHA256SUMS va firmado con la llave de código de NINT, y se guarda solo con los que caben
+    en este equipo. Sin red, sin firma o con huella distinta se usa la última buena o la del paquete."""
     lista = None
     try:
-        sumas = {p[1]: p[0] for p in (l.split() for l in urllib.request.urlopen(URL + "/archivos/SHA256SUMS", timeout=30)
-                                     .read().decode().splitlines()) if len(p) >= 2}
+        sumas = sumas_firmadas()
         datos = urllib.request.urlopen(URL + "/archivos/modelos.json", timeout=30).read()
         import hashlib
         if hashlib.sha256(datos).hexdigest() == sumas.get("modelos.json"):
             lista = json.loads(datos)
-    except Exception:
-        pass
+    except Exception as exc:
+        log(f"lista de modelos sin cambios: {type(exc).__name__}: {exc}")
     if lista is None:
         if MODELOS.exists():
             return
@@ -281,45 +296,24 @@ def lista_modelos() -> list:
 
 
 def preparar_codigo():
-    """Primera vez o versión nueva de la app: el código del paquete pasa a DATA/codigo (y desde ahí se pone
-    al día solo con el buzón, como en el Mac y en los firmantes)."""
-    marca = C / ".app"
-    if marca.exists() and marca.read_text().strip() == VERSION and (C / "nint_nodo.py").exists():
-        return
-    C.mkdir(parents=True, exist_ok=True)
-    for f in C_PAQUETE.iterdir():
-        if f.is_file():
-            shutil.copy2(f, C / f.name)
-    marca.write_text(VERSION)
-
-
-def actualizar_codigo():
-    """Todo o nada: se baja cada fichero nint_*.py (y casos.json) que publique la red solo si su huella
-    coincide con SHA256SUMS; si algo falla, se sigue con el código que había."""
+    """El código del nodo es SIEMPRE el del paquete (0.1.8). DATA/codigo es solo su copia de trabajo: en cada
+    llamada se rehace igual a la del paquete (se pisan los ficheros distintos y se quitan los nint_*.py que no
+    están en él, p. ej. los que bajaban la 0.1.5-0.1.7 del servidor)."""
     import hashlib
-    try:
-        sumas = {p[1]: p[0] for p in (l.split() for l in urllib.request.urlopen(URL + "/archivos/SHA256SUMS", timeout=30)
-                                     .read().decode().splitlines()) if len(p) >= 2}
-    except Exception:
-        return
-    quiero = {f for f in sumas if (f.startswith("nint_") and f.endswith(".py")) or f == "casos.json"}
-    nuevos = {}
-    for f in sorted(quiero):
-        local = C / f
-        if local.exists() and hashlib.sha256(local.read_bytes()).hexdigest() == sumas[f]:
-            continue
-        try:
-            datos = urllib.request.urlopen(f"{URL}/archivos/{f}", timeout=60).read()
-        except Exception:
-            return
-        if hashlib.sha256(datos).hexdigest() != sumas[f]:
-            log(f"huella distinta en {f}: el código no se actualiza")
-            return
-        nuevos[f] = datos
-    for f, datos in nuevos.items():
-        tmp = C / (f + ".nuevo"); tmp.write_bytes(datos); tmp.replace(C / f)
-    if nuevos:
-        log("código del nodo actualizado: " + ", ".join(sorted(nuevos)))
+    C.mkdir(parents=True, exist_ok=True)
+    del_paquete = {f.name for f in C_PAQUETE.iterdir() if f.is_file()}
+    cambiados = []
+    for n in sorted(del_paquete):
+        a, b = C_PAQUETE / n, C / n
+        if not b.exists() or hashlib.sha256(a.read_bytes()).hexdigest() != hashlib.sha256(b.read_bytes()).hexdigest():
+            tmp = C / (n + ".nuevo"); shutil.copy2(a, tmp); tmp.replace(b); cambiados.append(n)
+    for f in C.iterdir():
+        if f.is_file() and f.name not in del_paquete and (f.suffix in (".py", ".nuevo") or f.name == "SHA256SUMS"):
+            f.unlink(missing_ok=True); cambiados.append("-" + f.name)
+    (C / ".app").write_text(VERSION)
+    if leer_estado().get("codigo_paquete") != VERSION:
+        log(f"código del nodo = el del paquete {VERSION} ({len(cambiados)} ficheros puestos igual)")
+        poner_estado(codigo_paquete=VERSION)
 
 
 def ram_total_gb() -> float:
@@ -341,17 +335,90 @@ def solo_firmante() -> bool:
     return (FIRMA / "clave.pem").exists() and ram_total_gb() < RAM_MIN_NODO
 
 
+def llaves_firmante_viejas() -> list:
+    """Dónde puede estar la llave del firmante instalado con PowerShell (instalar-firmante.ps1 la deja en
+    %LOCALAPPDATA%\\NINT-firmante\\clave.pem). Si aquel Python era el de la Microsoft Store, Windows guardó sus
+    ficheros en ...\\Packages\\PythonSoftwareFoundation.Python.*\\LocalCache\\Local\\NINT-firmante. Se mira también
+    con %USERPROFILE% (por si LOCALAPPDATA apunta a otro sitio) y en datos\\."""
+    bases = []
+    for b in (os.environ.get("LOCALAPPDATA"), os.environ.get("USERPROFILE") and str(Path(os.environ["USERPROFILE"]) / "AppData" / "Local"),
+              str(Path.home() / "AppData" / "Local")):
+        if b and Path(b) not in bases:
+            bases.append(Path(b))
+    sitios = []
+    for b in bases:
+        sitios += [b / "NINT-firmante", b / "NINT-firmante" / "datos"]
+        try:
+            for paq in sorted(b.glob("Packages/PythonSoftwareFoundation.Python.*")):
+                sitios += [paq / "LocalCache" / "Local" / "NINT-firmante", paq / "LocalCache" / "Local" / "NINT-firmante" / "datos"]
+        except OSError:
+            pass
+    sitios.append(Path.home() / "NINT-firmante")
+    vistos, out = set(), []
+    for d in sitios:
+        f = d / "clave.pem"
+        try:
+            if f.is_file() and str(f).lower() not in vistos:
+                vistos.add(str(f).lower()); out.append(f)
+        except OSError:
+            pass
+    return out
+
+
+def clave_publica_de(pem: Path) -> str | None:
+    """Clave pública (hex) de una llave, con el Python de la app (sin tocar la llave)."""
+    try:
+        r = py("-c", "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from nint_nodo import cargar_clave, publica; "
+                     "print(publica(cargar_clave(Path(sys.argv[2]))))", C if (C / "nint_nodo.py").exists() else C_PAQUETE, pem, timeout=60)
+        k = (r.stdout or "").strip().splitlines()[-1] if r.returncode == 0 and r.stdout else ""
+        return k if len(k) == 64 else None
+    except Exception:
+        return None
+
+
+_COMITE = {"hora": 0.0, "lista": None}
+
+
+def comite() -> list | None:
+    """Claves del comité según el red.json publicado (como hace el Mac 0.4); se pide como mucho cada hora."""
+    if time.time() - _COMITE["hora"] > 3600 or _COMITE["lista"] is None:
+        try:
+            red = json.loads(urllib.request.urlopen(URL + "/archivos/red.json", timeout=30).read())
+            _COMITE.update(hora=time.time(), lista=list(red.get("committee") or []))
+        except Exception:
+            local = leer_json(FIRMA / "red.json", None)
+            if isinstance(local, dict):
+                _COMITE["lista"] = list(local.get("committee") or [])
+    return _COMITE["lista"]
+
+
+def estado_firmante() -> dict:
+    """Para el diagnóstico y el registro: si hay llave, su clave pública corta y si está en el comité."""
+    if not (FIRMA / "clave.pem").exists():
+        return {"llave": False, "buscada": [str(f) for f in llaves_firmante_viejas()] or "ninguna encontrada"}
+    pub = leer_estado().get("firmante_pub") or clave_publica_de(FIRMA / "clave.pem")
+    if pub and not leer_estado().get("firmante_pub"):
+        poner_estado(firmante_pub=pub)
+    c = comite()
+    return {"llave": True, "clave": (pub or "?")[:16], "en_comite": None if c is None or not pub else pub in c}
+
+
 def migrar_firmante_viejo():
     """0.1.4: si había un firmante instalado con PowerShell (instalar-firmante.ps1), la app se queda con
     SU llave de firma (la misma que está en el comité) y desactiva la tarea vieja 'NINT firmante' (no la
-    borra: si algo fallase, se puede volver a activar)."""
-    viejo = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "NINT-firmante"
-    if leer_estado().get("firmante_migrado") or not (viejo / "clave.pem").exists():
+    borra: si algo fallase, se puede volver a activar). 0.1.7: se busca en más sitios (llaves_firmante_viejas)
+    y, si hay varias, se prefiere la que está en el comité."""
+    if (FIRMA / "clave.pem").exists():
         return
+    llaves = llaves_firmante_viejas()
+    if not llaves:
+        return
+    c = comite() or []
+    elegida = next((f for f in llaves if clave_publica_de(f) in c), llaves[0])
     FIRMA.mkdir(parents=True, exist_ok=True)
     if not (FIRMA / "clave.pem").exists():
-        shutil.copy2(viejo / "clave.pem", FIRMA / "clave.pem")
-        log("llave de firma del firmante anterior (PowerShell) recuperada")
+        shutil.copy2(elegida, FIRMA / "clave.pem")
+        log(f"llave de firma del firmante anterior (PowerShell) recuperada de {elegida}")
     try:
         r = subprocess.run(["schtasks", "/Change", "/TN", "NINT firmante", "/Disable"], creationflags=SIN_VENTANA,
                            capture_output=True, timeout=30)
@@ -362,14 +429,18 @@ def migrar_firmante_viejo():
 
 
 def firmar_una_vez():
-    """Un ciclo del firmante: código al día (lo hace nint_firmante_red.py con huellas), épocas, firmas."""
+    """Un ciclo del firmante: épocas y firmas. Su código es el del paquete (0.1.8: se copia entero en cada
+    ciclo y se le dice que no se ponga al día; antes se bajaba del servidor)."""
     FIRMA_COD.mkdir(parents=True, exist_ok=True)
-    for f in FIRMA_CODIGO:                              # primera vez: el código que trae el paquete
-        if not (FIRMA_COD / f).exists() and (C_PAQUETE / f).exists():
-            shutil.copy2(C_PAQUETE / f, FIRMA_COD / f)
+    del_paquete = {f.name for f in C_PAQUETE.iterdir() if f.is_file()}
+    for f in FIRMA_COD.iterdir():                       # lo que bajaban la 0.1.4-0.1.7 y ya no está en el paquete
+        if f.is_file() and f.name not in del_paquete:
+            f.unlink(missing_ok=True)
+    for n in del_paquete:
+        shutil.copy2(C_PAQUETE / n, FIRMA_COD / n)
     try:
         r = py(FIRMA_COD / "nint_firmante_red.py", "--dir", FIRMA, "--url", URL, "--log", FIRMA / "firmante.log",
-               timeout=25 * 60)
+               "--sin-actualizar-codigo", timeout=25 * 60)
         poner_estado(firmante_ultimo=ahora(), firmante_ok=(r.returncode == 0))
     except subprocess.TimeoutExpired:
         poner_estado(firmante_ultimo=ahora(), firmante_ok=False)
@@ -377,12 +448,27 @@ def firmar_una_vez():
 
 
 def hilo_firmante():
+    avisado = False
     while True:
         if (FIRMA / "clave.pem").exists():
+            if not avisado:
+                e = estado_firmante()
+                log(f"firmante: llave {e.get('clave')} · en el comité: "
+                    f"{ {True: 'sí', False: 'NO (sus firmas no cuentan)', None: 'no se pudo comprobar'}[e.get('en_comite')] }")
+                avisado = True
             try:
                 firmar_una_vez()
+                if not leer_estado().get("firmante_ok"):
+                    try:
+                        ult = (FIRMA / "firmante.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:]
+                    except OSError:
+                        ult = ["(sin firmante.log)"]
+                    log(f"firmante: el ciclo falló: {ult[0][-300:] if ult else '?'}")
             except Exception as exc:
                 log(f"firmante con error: {type(exc).__name__}: {exc}")
+        elif not avisado:
+            log("firmante: este equipo no tiene llave de firmante (ni de un firmante instalado antes con PowerShell)")
+            avisado = True
         time.sleep(FIRMA_CADA)
 
 
@@ -562,6 +648,26 @@ def marcas_presta():
             else:
                 f.unlink(missing_ok=True)
     except OSError:
+        pass
+
+
+VIGIA_CADA = 60   # s: la orden de préstamo se mira cada minuto (consulta barata), no solo en el ciclo de 20 min
+_vigia = {"hora": 0.0}
+
+
+def vigia_presta():
+    """Si la red publica una orden de préstamo para este equipo, que empiece en 1–2 minutos y no en el siguiente
+    ciclo: nint_presta vigia pide presta.json con «sin cambios» (304) y solo entonces llama a revisar."""
+    if time.time() - _vigia["hora"] < VIGIA_CADA or not (C / "nint_presta.py").exists() or not CONF.exists():
+        return
+    _vigia["hora"] = time.time()
+    if not ajustes().get("prestar", True) or not RPC_EXE.exists():
+        return
+    try:
+        r = py(C / "nint_presta.py", "vigia", "--config", CONF, timeout=90)
+        if "revisado" in (r.stdout or ""):
+            log("préstamo: la red cambió la orden; revisado al momento")
+    except Exception:
         pass
 
 
@@ -773,7 +879,6 @@ def avisar_votaciones():
 def ciclo():
     poner_estado(fase="working", inicio_ciclo=ahora())
     preparar_codigo()
-    actualizar_codigo()
     if not leer_estado().get("clave") or not leer_estado().get("alta_pedida"):
         if not preparar():
             raise Fallo("prepare", "no se pudo crear la clave o pedir el alta")
@@ -871,6 +976,8 @@ def fondo():
                 (DATA / "ya").unlink(missing_ok=True); break
             if leer_estado().get("fase") == "paused_battery" and not pausa_por_bateria():
                 break                                   # vuelve el cargador: seguir enseguida
+            if not (solo_firmante() or PAUSA.exists() or pausa_por_bateria()):
+                vigia_presta()
 
 
 def fondo_vivo() -> bool:
@@ -918,6 +1025,7 @@ def diagnostico() -> str:
         f"tarjeta gráfica {'activa (Vulkan)' if gpu_activa() else 'desactivada: ' + cola(GPU_OFF, 1)} · "
         f"trozo {RPC_EXE.exists()} · llama-server {LLAMA_EXE.exists()} · ssh {ssh_sistema() or 'NO: falta OpenSSH de Windows'}",
         "préstamo: " + cola(DATOS / "presta" / "estado.json", 1),
+        "firmante: " + json.dumps({**estado_firmante(), "ultimo": e.get("firmante_ultimo"), "ok": e.get("firmante_ok")}, ensure_ascii=False),
         "estado: " + json.dumps({k: v for k, v in e.items() if k != "clave"}, ensure_ascii=False),
         f"nodo: {e.get('clave', '?')[:16]}",
         "--- ciclo.log", cola(LOG, 60), "--- firmante.log", cola(FIRMA / "firmante.log", 15),
@@ -965,6 +1073,11 @@ TEXTOS = {
         "only_plugged": "Work only when the charger is connected",
         "battery_note": "On battery, NINT pauses by itself below {p} %.",
         "lend": "Lend memory to the network",
+        "lend_q": "Lending memory to the network is on",
+        "lend_q_note": "Some open AI models are too big for one computer. When the network asks, NINT uses part of "
+                       "this PC's FREE memory to help run them together with other nodes. It stops by itself when you need the "
+                       "memory, on low battery or when NINT is paused. You can turn it off here or anytime in Settings.",
+        "lend_yes": "OK", "lend_no": "Turn off",
         "lend_note": "When the network asks, part of this PC's free memory helps run AI models too big for one computer.\n"
                      "It stops by itself if you need the memory, on low battery or when NINT is paused.",
         "key": "Node public key", "version": "Version", "log": "Open log", "diag": "Copy diagnostics", "account_web": "My node on nint.ch",
@@ -1017,6 +1130,11 @@ TEXTOS = {
         "only_plugged": "Trabajar solo con el cargador conectado",
         "battery_note": "Con batería, NINT se pausa solo por debajo del {p} %.",
         "lend": "Prestar memoria a la red",
+        "lend_q": "Prestar memoria a la red está encendido",
+        "lend_q_note": "Algunos modelos de IA abiertos no caben en una sola computadora. Cuando la red lo pide, NINT "
+                       "usa parte de la memoria LIBRE de este equipo para ayudar a usarlos junto con otros nodos. Se para sola si "
+                       "necesitas la memoria, con batería baja o con NINT en pausa. Puedes apagarlo aquí o cuando quieras en Ajustes.",
+        "lend_yes": "Entendido", "lend_no": "Apagar",
         "lend_note": "Cuando la red lo pide, parte de la memoria libre de este equipo ayuda a usar modelos de IA que no caben en una sola computadora.\n"
                      "Se para sola si necesitas la memoria, con batería baja o cuando NINT está en pausa.",
         "key": "Clave pública del nodo", "version": "Versión", "log": "Abrir registro", "diag": "Copiar diagnóstico", "account_web": "Mi nodo en nint.ch",
@@ -1160,6 +1278,15 @@ def ventana():
         ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
         ver.bind("<Button-1>", lambda _e: webbrowser.open(HALLAZGO_URL))
 
+        # Prestar memoria: encendido por defecto; la ventana lo avisa una vez, con botón para apagarlo.
+        w["lend_q_sitio"] = tk.Frame(cuerpo, bg=NEGRO, height=1); w["lend_q_sitio"].pack(fill="x")
+        lq = w["lend_q"] = tarjeta(cuerpo, padx=14, pady=10)
+        etiqueta(lq, T("lend_q"), 10, BLANCO, "bold").pack(anchor="w")
+        etiqueta(lq, T("lend_q_note"), 9, GRIS, wraplength=640, justify="left").pack(anchor="w", pady=(4, 6))
+        fila_lq = tk.Frame(lq, bg=PANEL); fila_lq.pack(anchor="w")
+        boton(fila_lq, T("lend_yes"), lambda: decidir_prestar(True), primario=True).pack(side="left")
+        boton(fila_lq, T("lend_no"), lambda: decidir_prestar(False)).pack(side="left", padx=(8, 0))
+
         # Invitación: pedir el código una vez; después, enseñar el propio para compartirlo.
         inv = w["inv"] = tarjeta(cuerpo, padx=14, pady=10); inv.pack(fill="x", pady=(12, 0))
         w["inv_pedir"] = tk.Frame(inv, bg=PANEL)
@@ -1246,6 +1373,12 @@ def ventana():
 
     def saltar_invitacion():
         poner_estado(invitacion={"estado": "nadie"}); refrescar(animar=False)
+
+    def decidir_prestar(si: bool):
+        poner_ajuste(prestar=si, prestar_avisado=True); marcas_presta()
+        if not si:
+            threading.Thread(target=parar_presta, daemon=True).start()
+        refrescar(animar=False)
 
     def abrir_ajustes():
         v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("settings")); v.resizable(False, False)
@@ -1434,6 +1567,12 @@ def ventana():
                 w["aviso_btn"].pack_forget()
         else:
             w["aviso"].config(bg=NEGRO); w["aviso_txt"].pack_forget(); w["aviso_btn"].pack_forget()
+        # Aviso de prestar memoria (encendido por defecto): una vez, hasta que se pulse Entendido o Apagar.
+        if not leer_json(AJUSTES, {}).get("prestar_avisado") and ajustes().get("prestar", True) and RPC_EXE.exists():
+            if not w["lend_q"].winfo_ismapped():
+                w["lend_q"].pack(fill="x", pady=(12, 0), after=w["lend_q_sitio"])
+        else:
+            w["lend_q"].pack_forget()
         # Invitación.
         inv = e.get("invitacion") or {}
         if inv.get("estado") in ("hecho", "pendiente", "nadie"):
@@ -1462,6 +1601,9 @@ def ventana():
         r.after(50 if st.get("fase") in ("working", "downloading", "starting", "preparing") else 500, latido)
 
     construir()
+    r.update_idletasks()                                # que quepa todo (p. ej. la pregunta de prestar memoria)
+    alto = max(r.winfo_reqheight(), 780)
+    r.geometry(f"720x{alto}"); r.minsize(680, min(alto, 740))
     if leer_estado().get("abrir_votar"):                 # se abrió desde la notificación de una votación nueva
         poner_estado(abrir_votar=False)
         r.after(800, abrir_votaciones)

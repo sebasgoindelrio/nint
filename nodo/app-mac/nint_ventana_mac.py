@@ -27,6 +27,10 @@ DATA = Path(os.environ.get("NINT_DATOS") or Path.home() / "Library/Application S
 C, CONF, DATOS = DATA / "codigo", DATA / "nodo.json", DATA / "datos"
 ESTADO, AJUSTES = DATA / "estado-app.json", DATA / "ajustes.json"
 PAUSA, SOLO_ENCHUFADO = DATA / "pausa", DATA / "solo-enchufado"
+# Prestar memoria: encendido por defecto; «no-prestar» (lo miran nint_presta y vigia.sh) lo apaga.
+# La ventana lo avisa una vez, con botón para apagarlo.
+NO_PRESTAR = DATA / "no-prestar"
+PUEDE_PRESTAR = True
 LOG = DATOS / "ciclo.log"
 PY = sys.executable
 URL = next((p.read_text().strip() for p in (DATA / "url", R / "url") if p.exists()), "https://nint.ch")
@@ -81,6 +85,7 @@ def ajustes() -> dict:
     if a.get("idioma") not in ("es", "en"):
         a["idioma"] = idioma_sistema()
     a["solo_enchufado"] = SOLO_ENCHUFADO.exists()       # el ajuste es el fichero que lee ciclo.sh
+    a["prestar"] = not NO_PRESTAR.exists()
     return a
 
 
@@ -90,6 +95,16 @@ def poner_ajuste(**k):
             DATA.mkdir(parents=True, exist_ok=True); SOLO_ENCHUFADO.touch()
         else:
             SOLO_ENCHUFADO.unlink(missing_ok=True)
+    if "prestar" in k:
+        DATA.mkdir(parents=True, exist_ok=True)
+        if k.pop("prestar"):
+            NO_PRESTAR.unlink(missing_ok=True)
+        else:
+            NO_PRESTAR.touch()
+            try:                                        # si estaba prestando, se para ya
+                _py("nint_presta.py", "parar", "--config", str(CONF), timeout=60)
+            except Exception:
+                pass
     if k:
         a = leer_json(AJUSTES, {}); a.update(k); escribir_json(AJUSTES, a)
 

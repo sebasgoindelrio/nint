@@ -23,11 +23,16 @@ fi
 # 0b. ¿Hay una versión nueva de la app? (como mucho una vez cada 6 horas; ver actualizar.sh)
 [ -f "$R/actualizar.sh" ] && bash "$R/actualizar.sh"
 
-# 1. Código al día: se baja a una carpeta aparte y solo se cambia si todas las huellas cuadran.
+# 1. Código al día: se baja a una carpeta aparte y solo se cambia si la lista de huellas va FIRMADA con la
+# llave de código de NINT (0.6; la llave no está en el servidor, la parte pública va en esta app firmada por
+# Apple: $R/nint_codigo_firmado.py) y todas las huellas cuadran. Sin firma válida se sigue con lo que había.
 FICHEROS="$(cat "$R/ficheros")"
 N="$DATA/codigo.nuevo"; rm -rf "$N"; mkdir -p "$N"
 if curl -fsSL --proto =https -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/dev/null \
-   && ! cmp -s "$N/SHA256SUMS" "$C/SHA256SUMS"; then
+   && ! cmp -s "$N/SHA256SUMS" "$C/SHA256SUMS" \
+   && { curl -fsSL --proto =https -o "$N/SHA256SUMS.firma" "$URL/archivos/SHA256SUMS.firma" 2>/dev/null \
+        && "$PY" "$R/nint_codigo_firmado.py" verificar "$N/SHA256SUMS" "$N/SHA256SUMS.firma" --estado "$DATA/codigo-serie" >/dev/null \
+        || { log "lista de huellas sin firma válida: el código no se actualiza"; false; }; }; then
   # Los módulos nuevos del nodo (nint_*.py) que publique la red también se bajan, con su huella.
   FICHEROS="$(printf '%s\n' $FICHEROS $(awk '$2 ~ /^nint_[a-z0-9_]+\.py$/ {print $2}' "$N/SHA256SUMS") | sort -u)"
   ok=1
@@ -67,7 +72,8 @@ fi
 
 # 5. Firmante del comité (0.4), como en la app de Windows: solo si la llave de este nodo está en el comité
 # de la red (red.json del buzón). Usa la llave del nodo; su código vive en firmante/codigo y se pone al
-# día solo con huellas (nint_firmante_red.py). Si no está en el comité, no hace nada (ni baja épocas).
+# 0.6: su código es el del nodo, ya comprobado con firma en el paso 1 (se copia en cada ciclo y el firmante
+# no se pone al día por su cuenta). Si no está en el comité, no hace nada (ni baja épocas).
 F="$DATA/firmante"; RN="$R/nodo"
 MIA="$("$PY" "$C/nint_nodo.py" --config "$DATA/nodo.json" clave 2>/dev/null)"
 if [ ${#MIA} = 64 ] && [ -f "$RN/nint_firmante_red.py" ] \
@@ -76,10 +82,11 @@ if [ ${#MIA} = 64 ] && [ -f "$RN/nint_firmante_red.py" ] \
   mkdir -p "$F/codigo"; chmod 700 "$F"
   [ -f "$F/clave.pem" ] || { cp "$DATA/datos/clave.pem" "$F/clave.pem"; chmod 600 "$F/clave.pem"; log "firmante: esta llave está en el comité; empieza a firmar"; }
   for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py nint_generador.py \
-           nint_generador_ia.py nint_nodo.py nint_policy_v2.py nint_firmante.py nint_firmante_red.py modelos.json; do
-    [ -f "$F/codigo/$f" ] || cp "$RN/$f" "$F/codigo/" 2>/dev/null || cp "$C/$f" "$F/codigo/" 2>/dev/null
+           nint_generador_ia.py nint_nodo.py nint_policy_v2.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py modelos.json; do
+    cp "$C/$f" "$F/codigo/" 2>/dev/null || cp "$RN/$f" "$F/codigo/" 2>/dev/null
   done
-  "$PY" "$F/codigo/nint_firmante_red.py" --dir "$F" --url "$URL" --log "$F/firmante.log" || log "firmante: ciclo con error (ver firmante/firmante.log)"
+  cp "$R/nint_codigo_firmado.py" "$F/codigo/"         # la comprobación de firma siempre la de la app
+  "$PY" "$F/codigo/nint_firmante_red.py" --dir "$F" --url "$URL" --log "$F/firmante.log" --sin-actualizar-codigo || log "firmante: ciclo con error (ver firmante/firmante.log)"
 fi
 
 # 6. Votaciones nuevas (0.5): una notificación del sistema por votación, solo si no votó ni delega.

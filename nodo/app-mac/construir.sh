@@ -19,11 +19,12 @@ PY_SHA_aarch64=36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65
 PY_SHA_x86_64=67787e702e1deee0e5b718668371b122ae3df669298890c47a5a1b03874b1607
 mkdir -p "$B/dl"; cd "$B/dl"
 baja() { [ -f "$2" ] || curl -fsSL -o "$2" "$1"; [ "$(shasum -a 256 "$2" | awk '{print $1}')" = "$3" ] || { echo "huella distinta: $2" >&2; exit 1; }; }
-if [ "$MOTOR" = llamacpp ]; then
-  for a in arm64 x64; do v="LLAMA_SHA_$a"
-    baja "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_V/llama-$LLAMA_V-bin-macos-$a.tar.gz" llama-$a.tgz "${!v}"
-  done
-else
+# llama.cpp oficial en las dos variantes (0.5.1): en la de macOS 13 es el motor; en las dos, el trozo
+# (ggml-rpc-server) y llama-server para prestar memoria o dirigir un modelo partido (nint_presta.py).
+for a in arm64 x64; do v="LLAMA_SHA_$a"
+  baja "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_V/llama-$LLAMA_V-bin-macos-$a.tar.gz" llama-$a.tgz "${!v}"
+done
+if [ "$MOTOR" != llamacpp ]; then
   baja "https://github.com/ollama/ollama/releases/download/$OLLAMA_V/ollama-darwin.tgz" ollama-darwin.tgz $OLLAMA_SHA
 fi
 for a in aarch64 x86_64; do
@@ -36,13 +37,19 @@ if [ "$MOTOR" = llamacpp ]; then
   for a in arm64 x64; do
     d="$R/motor/$([ $a = arm64 ] && echo arm64 || echo x86_64)"; mkdir -p "$d"
     tar xzf llama-$a.tgz -C "$d" --strip-components 1
-    find "$d" -type f ! -name "llama-server" ! -name "*.dylib" ! -name "LICENSE*" -delete
+    find "$d" -type f ! -name "llama-server" ! -name "ggml-rpc-server" ! -name "*.dylib" ! -name "LICENSE*" -delete
   done
   echo "$LLAMA_V" > "$R/motor_local"
 else
   tar xzf ollama-darwin.tgz -C "$R/motor"
   rm -rf "$R/motor/mlx_metal_v"*   # motor MLX de Ollama: no hace falta para modelos GGUF (ahorra 440 MB)
+  for a in arm64 x64; do
+    d="$R/motor/llama/$([ $a = arm64 ] && echo arm64 || echo x86_64)"; mkdir -p "$d"
+    tar xzf llama-$a.tgz -C "$d" --strip-components 1
+    find "$d" -type f ! -name "llama-server" ! -name "ggml-rpc-server" ! -name "*.dylib" ! -name "LICENSE*" -delete
+  done
 fi
+echo "$LLAMA_V" > "$R/llama_version"
 for a in aarch64 x86_64; do
   d="$R/python-$([ $a = aarch64 ] && echo arm64 || echo x86_64)"; mkdir -p "$d"
   tar xzf py-$a.tgz -C "$d" --strip-components 1
@@ -55,14 +62,16 @@ for a in aarch64 x86_64; do
   rm -rf "$d/lib/python3.12/test" "$d/include" "$d/share" "$d/lib/python3.12/site-packages/bin"
   find "$d/lib/python3.12/site-packages" -name "*.dist-info" -exec rm -f {}/RECORD {}/INSTALLER {}/direct_url.json \;
 done
-for f in $(cat "$AQUI/ficheros"); do cp -X "$NODO/$f" "$R/nodo/"; done
+# 0.5.1: nodo-051/ trae el código del nodo tal como está en la distribución de la red (nint_nodo con la
+# clase por acelerador y _presta, nint_presta con la consulta de cada minuto); lo demás, de la carpeta del nodo.
+for f in $(cat "$AQUI/ficheros"); do if [ -f "$AQUI/nodo-051/$f" ]; then cp -X "$AQUI/nodo-051/$f" "$R/nodo/"; else cp -X "$NODO/$f" "$R/nodo/"; fi; done
 # Firmante del comité (0.4): su código va también en la app; solo trabaja si la llave del nodo está en el comité.
-for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_firmante.py nint_firmante_red.py; do cp -X "$NODO/$f" "$R/nodo/"; done
+for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_clientes.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py; do cp -X "$NODO/$f" "$R/nodo/"; done
 ( cd "$R/nodo" && shasum -a 256 $(cat "$AQUI/ficheros") > SHA256SUMS.app )
-cp -X "$AQUI/NINT" "$APP/Contents/MacOS/NINT"; cp -X "$AQUI/actualizar.sh" "$AQUI/ciclo.sh" "$AQUI/ficheros" "$AQUI/desinstalar.sh" "$AQUI/comprobar-app.sh" "$R/"
-chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/desinstalar.sh" "$R/comprobar-app.sh"
+cp -X "$AQUI/NINT" "$APP/Contents/MacOS/NINT"; cp -X "$AQUI/actualizar.sh" "$AQUI/ciclo.sh" "$AQUI/vigia.sh" "$AQUI/ficheros" "$AQUI/desinstalar.sh" "$AQUI/comprobar-app.sh" "$R/"
+chmod 755 "$APP/Contents/MacOS/NINT" "$R/actualizar.sh" "$R/ciclo.sh" "$R/vigia.sh" "$R/desinstalar.sh" "$R/comprobar-app.sh"
 # Ventana (0.4): la común (nint_ventana.py), su capa Mac y el logotipo dorado de la app de Windows.
-cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$R/"; cp -X "$NODO/app-store/assets/icono-ventana.png" "$R/"
+cp -X "$NODO/nint_ventana.py" "$AQUI/nint_ventana_mac.py" "$NODO/nint_codigo_firmado.py" "$R/"; cp -X "$NODO/app-store/assets/icono-ventana.png" "$R/"
 echo "$URL" > "$R/url"
 [ -f /Applications/Ollama.app/Contents/Resources/icon.icns ] || true
 cat > "$APP/Contents/Info.plist" <<P
