@@ -318,7 +318,12 @@ class Buzon:
     def estado_peticion(self, k: str) -> dict:
         if not HEX64.match(k):
             return {"retiro": None, "validador": None}
-        return {t: leer_json(self.datos / "peticiones" / f"{t}-{k}.json", None) for t in ("retiro", "validador")}
+        import nint_peticiones as pt
+        hechas, out = pt.liquidadas(self.epocas()), {}
+        for t in ("retiro", "validador"):
+            p = leer_json(self.datos / "peticiones" / f"{t}-{k}.json", None)
+            out[t] = p if p and p.get("hora", 0) > hechas.get((t, k), 0) else None
+        return out
 
     def escalada(self, d: dict) -> tuple[int, dict]:
         import nint_escalada as es

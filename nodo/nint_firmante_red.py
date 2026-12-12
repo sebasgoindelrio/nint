@@ -31,7 +31,7 @@ def pedir(url, datos: bytes | None = None, timeout=120):
 
 CODIGO = ("nint_codigo_firmado.py", "nint_epoca.py", "nint_sorteo.py", "nint_emision.py", "nint_escalada.py", "nint_tesoreria.py",
           "nint_clientes.py", "nint_generador.py", "nint_generador_ia.py", "nint_nodo.py", "nint_policy_v2.py", "nint_firmante.py",
-          "nint_firmante_red.py", "modelos.json")
+          "nint_firmante_red.py", "nint_peticiones.py", "nint_prestamo.py", "modelos.json")
 
 
 ESTADO_SERIE = "codigo-serie"   # última serie de SHA256SUMS.firma aceptada (no se vuelve atrás)

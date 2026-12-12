@@ -518,9 +518,24 @@ def ventana(P):
             for x in filas:
                 etiqueta(v, x, 10, BLANCO).pack(anchor="w")
             propio = sal.get("deposito_propio_unint")
-            if isinstance(propio, int) and propio > 0 and not (isinstance(da, dict) and da.get("falta_unint")):
-                boton(v, T("wd_btn"), lambda: retirar(v, nint_txt(propio, idi))).pack(anchor="w", pady=(6, 0))
-            boton(v, T("val_btn"), lambda: abrir_validador(v)).pack(anchor="w", pady=(6, 0))
+            hueco = tk.Frame(v, bg=NEGRO, height=1); hueco.pack(anchor="w")
+
+            def botones_peticion(admite):
+                if not hueco.winfo_exists():
+                    return
+                if "retiro" in admite and isinstance(propio, int) and propio > 0 and not (isinstance(da, dict) and da.get("falta_unint")):
+                    boton(hueco, T("wd_btn"), lambda: retirar(v, nint_txt(propio, idi))).pack(anchor="w", pady=(6, 0))
+                if "validador" in admite:
+                    boton(hueco, T("val_btn"), lambda: abrir_validador(v)).pack(anchor="w", pady=(6, 0))
+
+            def mirar_peticiones():   # solo se enseña lo que la red de este nodo acepta hoy
+                try:
+                    admite = admite_peticiones(json_ultima(P.app("peticiones", timeout=30).stdout))
+                except Exception:
+                    admite = set()
+                if admite:
+                    r.after(0, lambda: botones_peticion(admite))
+            en_hilo(mirar_peticiones)
         etiqueta(v, T("claim"), 9, GRIS).pack(anchor="w", pady=(12, 0))
         rc = tk.Frame(v, bg=NEGRO); rc.pack(anchor="w", fill="x")
         msg = etiqueta(v, T("claim_note"), 9, GRIS, wraplength=560, justify="left"); msg.pack(anchor="w", pady=(4, 0))
@@ -789,6 +804,11 @@ def ventana(P):
     threading.Thread(target=traer_hallazgos, daemon=True).start()
     r.after(1000, latido)
     r.mainloop()
+
+
+def admite_peticiones(d) -> set:
+    """Qué peticiones acepta la red, según «nint_app.py peticiones» (un error o una red que no las tiene: ninguna)."""
+    return {"retiro", "validador"} & set(d) if isinstance(d, dict) else set()
 
 
 def json_ultima(texto: str | None) -> dict:
