@@ -553,6 +553,82 @@ def vigia(config: Path, url_ordenes: str = URL_ORDENES, abrir=None) -> str:
         return "sin_red"
 
 
+def datos_papel(o: dict, pub: str) -> dict | None:
+    """Lo que este equipo firmaría con la orden vigente: para qué coordinador, qué modelo y cuánta memoria.
+    None si la orden no tiene un coordinador que use el trozo de este equipo."""
+    orden = mi_orden(o, pub)
+    if orden is None or es_coordinador(orden):
+        return None
+    puerto = int(orden["puerto"])
+    for coord, c in sorted((o.get("prestamistas") or {}).items()):
+        if not es_coordinador(c) or mi_orden(o, coord) is None:
+            continue
+        gb = dict(trozos_de(c)).get(puerto)
+        if gb is None or int(gb) < 1:
+            continue
+        sh = [p["sha256"] for p in partes_modelo(c["modelo"])]
+        import hashlib   # como nint_auditoria_partida.modelo_de_orden
+        pesos = sh[0] if len(sh) == 1 else hashlib.sha256(":".join(sh).encode()).hexdigest()
+        return {"coordinador": coord, "pesos_sha256": pesos, "memoria_gb": int(gb),
+                "memoria_coordinador_gb": int(c.get("memoria_local_gb", 0)),
+                "hasta": int(min(float(orden["hasta"]), float(c["hasta"])))}
+    return None
+
+
+def firmar_papel(config: Path, o: dict, url: str | None = None, abrir=None) -> str:
+    """Papel de préstamo (nint_prestamo.py): lo firma este nodo y lo sube al buzón mientras presta, y otra vez
+    solo si cambia el coordinador, el modelo, la memoria o el plazo. Solo en una red que pague el modelo
+    partido ("pago_partido" en /v1/red). Si el envío falla se reintenta con el MISMO papel, sin adelantar ni
+    atrasar la hora. Devuelve "no_paga", "nada", "igual", "enviado" o "reintentar"; nunca lanza excepciones."""
+    d = _d(Path(config))
+    try:
+        from nint_nodo import cargar_clave, publica
+        import nint_prestamo as pr
+        url = (url or URL_ORDENES.split("/descargas/")[0]).rstrip("/")
+        if abrir is None:
+            try:
+                import nint_motor as mo
+                ctx = mo._ctx()
+            except ImportError:
+                import ssl; ctx = ssl.create_default_context()
+            abrir = lambda req: urllib.request.urlopen(req, timeout=30, context=ctx)
+        clave = cargar_clave(_dir(Path(config)) / "clave.pem")
+        que = datos_papel(o, publica(clave))
+        if que is None:
+            return "nada"
+        f = d / "papel.json"
+        try:
+            g = json.loads(f.read_text())
+        except (OSError, ValueError):
+            g = {}
+        if g.get("que") == que and g.get("enviado"):
+            return "igual"
+        with abrir(urllib.request.Request(url + "/v1/red", headers={"User-Agent": "nint-nodo"})) as r:
+            red = json.loads(r.read())
+        if red.get("pago_partido") is not True:
+            return "no_paga"
+        if g.get("que") != que or g.get("papel", {}).get("red") != red["network"]:
+            t = int(ahora())
+            if que["hasta"] <= t:
+                return "nada"
+            g = {"que": que, "papel": pr.papel(clave, red["network"], que["coordinador"], que["pesos_sha256"],
+                                               que["memoria_gb"], que["memoria_coordinador_gb"], t, que["hasta"])}
+            f.write_text(json.dumps(g))
+        with abrir(urllib.request.Request(url + "/v1/registros", data=json.dumps(g["papel"], ensure_ascii=False).encode(),
+                                          headers={"Content-Type": "application/x-ndjson", "User-Agent": "nint-nodo"})) as r:
+            res = json.loads(r.read())
+        if res.get("guardados", 0) + res.get("repetidos", 0) < 1:
+            registrar(d, "el buzón no aceptó el papel del préstamo; se reintenta")
+            return "reintentar"
+        g["enviado"] = True
+        f.write_text(json.dumps(g))
+        registrar(d, f"papel del préstamo firmado y enviado: {que['memoria_gb']} GB")
+        return "enviado"
+    except Exception as exc:
+        registrar(d, f"papel del préstamo: {type(exc).__name__}: {exc}; se reintenta")
+        return "reintentar"
+
+
 def servir(config: Path, url_ordenes: str = URL_ORDENES):
     d = _d(config)
     (d / "fondo.pid").write_text(str(os.getpid()))
@@ -596,7 +672,7 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
         podar_cache(cache / "rpc", float(o.get("cache_max_gb", 30)))
         local = puerto_libre()
         env = dict(os.environ, LLAMA_CACHE=str(cache))
-        fallos, ultima_lectura = 0, ahora()
+        fallos, ultima_lectura, papel_desde = 0, ahora(), 0
         poner_estado(d, prestando=True, desde=int(ahora()), puerto=int(orden["puerto"]), motivo="")
         while not fin["ya"]:
             if procs["rpc"] is None or procs["rpc"].poll() is not None:
@@ -634,8 +710,12 @@ def servir(config: Path, url_ordenes: str = URL_ORDENES):
                 o2 = leer_ordenes(url_ordenes)
                 if o2 is not None and not mi_orden(o2, pub):
                     registrar(d, "la red ya no pide memoria a este equipo"); break
+                o = o2 or o      # plazo renovado o reparto nuevo: pide papel nuevo
                 if procs["ssh"] and procs["ssh"].poll() is None and procs["rpc"].poll() is None:
                     fallos = 0
+            # Presta de verdad (trozo y túnel vivos desde hace un minuto): firma el papel para cobrar.
+            if all(p and p.poll() is None for p in procs.values()) and ahora() >= papel_desde:
+                papel_desde = ahora() + (REVISAR_CADA if firmar_papel(config, o, url_ordenes.split("/descargas/")[0]) != "enviado" else 0)
             poner_estado(d, prestando=True)
     except Exception as exc:
         registrar(d, f"servir: {type(exc).__name__}: {exc}")
