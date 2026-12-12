@@ -21,3 +21,22 @@ func TestWalletAPIRateLimit(t *testing.T) {
 		t.Fatalf("ip %s", clientIP(r))
 	}
 }
+
+func TestRPCAllowList(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"jsonrpc":"2.0","id":1,"method":"status"}`:                                        true,
+		`{"jsonrpc":"2.0","id":1,"method":"broadcast_tx_sync","params":{"tx":"AA=="}}`:      false,
+		`{"jsonrpc":"2.0","id":1,"method":"\u0062roadcast_tx_sync","params":{"tx":"AA=="}}`: false,
+		`[{"method":"status"},{"method":"check_tx"}]`:                                       false,
+		`[{"method":"status"},{"method":"tx_search"}]`:                                      true,
+		`not json`:               false,
+		`{"method":"subscribe"}`: false,
+	} {
+		if got := rpcCallsAllowed([]byte(body), nil); got != want {
+			t.Fatalf("%s: %v", body, got)
+		}
+	}
+	if !rpcCallsAllowed([]byte(`{"method":"subscribe"}`), wsAllowed) || rpcCallsAllowed([]byte(`{"method":"broadcast_tx_async"}`), wsAllowed) {
+		t.Fatal("websocket allow list")
+	}
+}

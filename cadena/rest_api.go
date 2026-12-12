@@ -3,6 +3,7 @@ package settlement
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	gateway "github.com/cosmos/gogogateway"
+	"github.com/gorilla/websocket"
 	"github.com/grpc-ecosystem/grpc-gateway/runtime"
 )
 
@@ -96,14 +98,52 @@ func WalletAPIHandler(ctx context.Context, clientCtx client.Context) (http.Handl
 }
 
 // RPCProxyHandler publica el RPC de CometBFT para monederos (Keplr lo usa para el estado del nodo y
-// para seguir sus transacciones) con el mismo límite por IP y sin las órdenes que envían
-// transacciones: los envíos van por la API REST, que tiene su propio límite.
+// para seguir sus transacciones) con el mismo límite por IP. Solo deja pasar una lista corta de
+// consultas, también por websocket (cada mensaje cuenta en el límite). Los envíos van por la API
+// REST, que tiene su propio límite.
+var rpcAllowed = map[string]bool{
+	"health": true, "status": true, "abci_info": true, "abci_query": true, "tx": true, "tx_search": true,
+	"block": true, "block_by_hash": true, "block_results": true, "blockchain": true, "commit": true,
+	"validators": true, "genesis_chunked": true, "consensus_params": true, "net_info": true,
+	"num_unconfirmed_txs": true, "header": true, "header_by_hash": true,
+}
+
+var wsAllowed = map[string]bool{"subscribe": true, "unsubscribe": true, "unsubscribe_all": true}
+
+// rpcCallsAllowed decodifica una llamada JSON-RPC (o un lote) y dice si todos sus métodos están permitidos.
+func rpcCallsAllowed(body []byte, extra map[string]bool) bool {
+	type call struct {
+		Method string `json:"method"`
+	}
+	var calls []call
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		if json.Unmarshal(trimmed, &calls) != nil || len(calls) == 0 || len(calls) > 20 {
+			return false
+		}
+	} else {
+		var one call
+		if json.Unmarshal(trimmed, &one) != nil {
+			return false
+		}
+		calls = []call{one}
+	}
+	for _, c := range calls {
+		if !rpcAllowed[c.Method] && !extra[c.Method] {
+			return false
+		}
+	}
+	return true
+}
+
 func RPCProxyHandler(rpcURL string) (http.Handler, error) {
 	target, err := url.Parse(rpcURL)
 	if err != nil {
 		return nil, err
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	wsBackend := "ws://" + target.Host + "/websocket"
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	limit := newRateLimit()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -112,33 +152,65 @@ func RPCProxyHandler(rpcURL string) (http.Handler, error) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if !limit.allow(clientIP(r), false) {
+		ip := clientIP(r)
+		if !limit.allow(ip, false) {
 			http.Error(w, "demasiadas peticiones; prueba en un minuto", http.StatusTooManyRequests)
 			return
 		}
-		path := strings.TrimPrefix(r.URL.Path, "/rpc")
-		if path == "" {
-			path = "/"
-		}
-		if strings.Contains(strings.ToLower(path), "broadcast") || strings.Contains(strings.ToLower(path), "unsafe") {
-			http.Error(w, "envía las transacciones por /api", http.StatusForbidden)
-			return
-		}
-		if r.Method == http.MethodPost {
-			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		path := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/rpc"), "/")
+		switch {
+		case path == "/websocket":
+			client, err := upgrader.Upgrade(w, r, nil)
 			if err != nil {
-				http.Error(w, "petición demasiado grande", http.StatusRequestEntityTooLarge)
 				return
 			}
-			low := strings.ToLower(string(body))
-			if strings.Contains(low, "broadcast") || strings.Contains(low, "unsafe") || strings.Contains(low, "check_tx") {
-				http.Error(w, "envía las transacciones por /api", http.StatusForbidden)
+			defer client.Close()
+			backend, _, err := websocket.DefaultDialer.Dial(wsBackend, nil)
+			if err != nil {
+				return
+			}
+			defer backend.Close()
+			client.SetReadLimit(64 << 10)
+			go func() {
+				for {
+					t, msg, err := backend.ReadMessage()
+					if err != nil || client.WriteMessage(t, msg) != nil {
+						client.Close()
+						return
+					}
+				}
+			}()
+			for {
+				t, msg, err := client.ReadMessage()
+				if err != nil {
+					return
+				}
+				if !limit.allow(ip, false) || !rpcCallsAllowed(msg, wsAllowed) {
+					_ = client.WriteMessage(websocket.TextMessage, []byte(`{"jsonrpc":"2.0","id":-1,"error":{"code":-32601,"message":"método no permitido o demasiadas peticiones"}}`))
+					continue
+				}
+				if backend.WriteMessage(t, msg) != nil {
+					return
+				}
+			}
+		case r.Method == http.MethodPost:
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+			if err != nil || !rpcCallsAllowed(body, nil) {
+				http.Error(w, "método no permitido; envía las transacciones por /api", http.StatusForbidden)
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			r.ContentLength = int64(len(body))
+			r.URL.Path = "/"
+		case r.Method == http.MethodGet && (path == "" || rpcAllowed[strings.TrimPrefix(path, "/")]):
+			if path == "" {
+				path = "/"
+			}
+			r.URL.Path = path
+		default:
+			http.Error(w, "método no permitido; envía las transacciones por /api", http.StatusForbidden)
+			return
 		}
-		r.URL.Path = path
 		proxy.ServeHTTP(w, r)
 	}), nil
 }
