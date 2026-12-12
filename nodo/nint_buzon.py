@@ -38,6 +38,8 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   GET  /v1/invitados/<clave>         {"total","segundo_nivel","entradas":[{"hora"}]}: quién entró con su código (sin claves)
   GET  /v1/saldo/<clave>             NINT del nodo: saldo, recibido por su trabajo, depósito propio y de arranque
   GET  /v1/motor                     motor de inferencia activo, versiones candidatas y sus votaciones
+  GET  /v1/hallazgos                 hallazgos más relevantes de las auditorías, en todos los idiomas del catálogo
+                                     (nint_hallazgos.py; se recalcula al liquidar una época; conf "hallazgos_conf")
 
 Uso: nint_buzon.py --conf /var/lib/nint-buzon/buzon.json
 buzon.json: {"puerto", "red": red.json, "nodos": nodos.json, "modelos": modelos.json,
@@ -153,6 +155,7 @@ class Buzon:
         (self.datos / "tesoreria").mkdir(parents=True, exist_ok=True, mode=0o755)
         (self.datos / "trabajos").mkdir(parents=True, exist_ok=True, mode=0o755)
         self.cerrojo = threading.Lock()
+        self._cerrojo_hallazgos = threading.Lock()
         self.vistos = set()
         for f in (self.datos / "publico").rglob("*.jsonl"):
             for l in f.read_text(encoding="utf-8").splitlines():
@@ -454,6 +457,32 @@ class Buzon:
                                "faro": hashlib.sha256(f"NINT-GEN-INICIO-1|{red}|{n}".encode()).hexdigest()}
             version, huella = g.VERSION, g.huella()
         return {"chain_id": self.red()["chain_id"], "version": version, "huella": huella, "bloques": bloques}
+
+    # --- Hallazgos públicos (web y app) ------------------------------------------------------------
+    def hallazgos(self) -> dict:
+        """Lo calcula nint_hallazgos.py solo con las épocas nuevas; se guarda hasta la siguiente liquidada
+        o hasta que cambie la configuración (qué modelos se publican, criterio, estudios destacados)."""
+        import nint_hallazgos as nh
+        ep = self.epocas()
+        ruta_conf = Path(self.conf["hallazgos_conf"]) if self.conf.get("hallazgos_conf") else None
+        conf = leer_json(ruta_conf, {}) if ruta_conf else {}
+        hechas = self.liquidadas()
+        clave = (hechas[-1] if hechas else 0, ruta_conf.stat().st_mtime if ruta_conf and ruta_conf.exists() else 0)
+        with self._cerrojo_hallazgos:
+            cache = getattr(self, "_hallazgos", None)
+            if cache and cache[0] == clave:
+                return cache[1]
+            vacio = nh.publicar(nh.estado_vacio(), conf)
+            if ep is None or not hechas:
+                return vacio
+            try:
+                est = nh.actualizar(ep, Path(self.conf["datos"]) / "hallazgos-estado.json")
+                out = nh.publicar(est, conf)
+            except Exception as exc:   # un dato raro no tumba el buzón: se reintenta en la siguiente petición
+                sys.stderr.write(f"hallazgos: {type(exc).__name__}: {exc}\n")
+                return (cache or (None, vacio))[1]
+            self._hallazgos = (clave, out)
+            return out
 
     # --- Número de nodo fundador -------------------------------------------------------------------
     def liquidadas(self) -> list:
@@ -850,6 +879,8 @@ def manejador(b: Buzon):
                 return self.responder(200, b.motor())
             if partes == ["v1", "generador"]:
                 return self.responder(200, b.generador())
+            if partes == ["v1", "hallazgos"]:
+                return self.responder(200, b.hallazgos())
             if len(partes) == 3 and partes[:2] == ["v1", "trabajo"]:
                 import nint_clientes as cl
                 refund = (parse_qs(u.query).get("refund") or [""])[0]

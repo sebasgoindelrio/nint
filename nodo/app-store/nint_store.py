@@ -79,6 +79,55 @@ BATERIA_MIN = 40                                       # sin cargador y por deba
 DISCO_MIN = 3 * 1024 ** 3                              # libre necesario para bajar el primer modelo
 ESPERA_MAX = 10 * 60                                   # espera al azar antes de la primera descarga
 HALLAZGO_URL = "https://nint.ch/finding"
+
+
+# --- Hallazgos en vivo (GET /v1/hallazgos del buzón; ver nint_hallazgos.py) ----------------------------
+HALLAZGOS_CADA = 3600                 # s entre consultas (la lista cambia como mucho una vez por época)
+_LCID = {0x09: "en", 0x0A: "es", 0x04: "zh", 0x0C: "fr", 0x07: "de", 0x01: "ar", 0x19: "ru", 0x39: "hi"}
+
+
+def idioma_nodo(defecto: str, dir_nodo=None) -> str:
+    """Idioma del nodo en ISO de 2 letras: el de nodo.json si lo tiene; si no, el del sistema; si no, defecto."""
+    import json, locale, subprocess, sys
+    try:
+        if dir_nodo:
+            from pathlib import Path
+            i = json.loads((Path(dir_nodo) / "nodo.json").read_text()).get("idioma")
+            if isinstance(i, str) and len(i) >= 2:
+                return i[:2].lower()
+    except Exception:
+        pass
+    try:
+        if os.name == "nt":
+            import ctypes
+            return _LCID.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF, defecto)
+        if sys.platform == "darwin":
+            r = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True, timeout=5)
+            primero = next((l.strip(' ",()') for l in r.stdout.splitlines() if l.strip(' ",()')), "")
+            if primero:
+                return primero[:2].lower()
+        loc = (locale.getlocale()[0] or os.environ.get("LANG") or "")[:2].lower()
+        return loc if len(loc) == 2 and loc.isalpha() and loc != "c" else defecto
+    except Exception:
+        return defecto
+
+
+def hallazgo_para(datos: dict, idioma: str, idioma_app: str):
+    """(texto, enlace) del hallazgo más relevante en el idioma del nodo (si está en el catálogo; si no, el
+    de la app, y si no, inglés), o None. Primero lo que comprobó la red; si aún no hay, el estudio destacado."""
+    if not isinstance(datos, dict):
+        return None
+    cat = datos.get("idiomas") or ["en", "es"]
+    L = idioma if idioma in cat else idioma_app
+    t = lambda d: (d or {}).get(L) or (d or {}).get("en") or ""            # noqa: E731
+    for x in (datos.get("hallazgos") or []) + (datos.get("destacados") or []):
+        titulo = t(x.get("titulo"))
+        if not titulo:
+            continue
+        if x.get("cifra"):
+            titulo = f"{titulo.rstrip('.。')} ({t(x.get('cifra'))} {t(x.get('cifra_nota'))})."
+        return titulo, x.get("enlace") or "https://nint.ch/" + ("es/" if L == "es" else "") + "#vivos"
+    return None
 HITOS = (5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 ENV = dict(os.environ, OLLAMA_HOST="127.0.0.1:11436", OLLAMA_MODELS=str(DATA / "modelos"),
@@ -1307,9 +1356,10 @@ def ventana():
         # Último hallazgo público.
         h = tarjeta(cuerpo, padx=14, pady=10); h.pack(fill="x", pady=(12, 0))
         etiqueta(h, T("finding_title").upper(), 8, ORO_SUAVE, "bold").pack(anchor="w")
-        etiqueta(h, T("finding"), 10, BLANCO, wraplength=640, justify="left").pack(anchor="w", pady=(2, 4))
+        w["hallazgo"] = etiqueta(h, T("finding"), 10, BLANCO, wraplength=640, justify="left")
+        w["hallazgo"].pack(anchor="w", pady=(2, 4))
         ver = etiqueta(h, T("see") + "  →", 10, ORO, cursor="hand2"); ver.pack(anchor="w")
-        ver.bind("<Button-1>", lambda _e: webbrowser.open(HALLAZGO_URL))
+        ver.bind("<Button-1>", lambda _e: webbrowser.open(st.get("hallazgo_url") or HALLAZGO_URL))
 
         # Prestar memoria: encendido por defecto; la ventana lo avisa una vez, con botón para apagarlo.
         w["lend_q_sitio"] = tk.Frame(cuerpo, bg=NEGRO, height=1); w["lend_q_sitio"].pack(fill="x")
@@ -1614,6 +1664,9 @@ def ventana():
             w["inv_dicho"].config(text=T("invited_by").format(c=dicho[:8]) if dicho else "")
         else:
             w["inv_mio"].pack_forget(); w["inv_pedir"].pack(fill="x")
+        hz = hallazgo_para(st.get("hallazgos"), st.get("idioma_nodo") or ajustes()["idioma"], ajustes()["idioma"])
+        w["hallazgo"].config(text=hz[0] if hz else T("finding"))
+        st["hallazgo_url"] = hz[1] if hz else None
         clave = e.get("clave", "")
         w["codigo"].config(text=clave[:8] if clave else "…")
         w["copiar"].config(text=T("copied") if time.time() < st["copiado"] else T("copy"))
@@ -1640,6 +1693,18 @@ def ventana():
     if leer_estado().get("abrir_votar"):                 # se abrió desde la notificación de una votación nueva
         poner_estado(abrir_votar=False)
         r.after(800, abrir_votaciones)
+    def traer_hallazgos():
+        """Hilo aparte: pide la lista al buzón cada hora; si falla, se queda el texto fijo."""
+        st["idioma_nodo"] = idioma_nodo(ajustes()["idioma"], DATA)
+        while True:
+            try:
+                with urllib.request.urlopen(URL.rstrip("/") + "/v1/hallazgos", timeout=30) as resp:
+                    st["hallazgos"] = json.loads(resp.read())
+            except Exception as exc:
+                log(f"ventana: hallazgos: {type(exc).__name__}: {exc}")
+            time.sleep(HALLAZGOS_CADA)
+
+    threading.Thread(target=traer_hallazgos, daemon=True).start()
     r.after(1000, latido)
     r.mainloop()
 
