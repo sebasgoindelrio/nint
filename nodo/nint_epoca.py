@@ -78,7 +78,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
               escaladas: dict | None = None, tesoreria: dict | None = None, trabajos: list | None = None,
               generador: bool = False, receta_siguiente: dict | None = None, motor: dict | None = None,
               corta: bool = False, referidos=(), textos_ia: dict | None = None, min_clase: int = 1, retencion: dict | None = None,
-              comite: dict | None = None, pago_partido: bool = False, presta_firmante: str | None = None):
+              comite: dict | None = None, pago_partido: bool = False, presta_firmante: str | None = None,
+              peticiones=()):
     """Determinista: mismos registros, época anterior y sorteo -> mismo export y checkpoint.
     sorteo = {"secreto": hex revelado, "compromiso_siguiente": H(secreto siguiente), "vdf": {T, salida, prueba}}
     (None solo para las épocas de prueba antiguas, con faro predecible).
@@ -88,6 +89,8 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
     {"origen", "retenidas", "asignaciones"} de la época anterior.
     comite = {"committee": [claves], "threshold": n} ("comite_nuevo" de red.json): cambio del comité que
     entra en la primera época que aún no lo lleve; la certifica el comité actual y vale desde la siguiente.
+    peticiones: retiradas de garantía y peticiones de validador firmadas (nint_peticiones.aplicar); la cadena
+    las aplica con sus reglas (red definitiva).
     pago_partido (red definitiva, red.json "pago_partido"): la U de las respuestas de modelo partido se
     reparte con quienes prestaron memoria según la asignación firmada por la red (presta_firmante, red.json
     "presta_firmante") y los papeles de quienes prestaron (nint_prestamo.py)."""
@@ -193,6 +196,9 @@ def construir(red: str, anterior: dict | None, registros: list, nodos: dict, mod
             raise ValueError("comite_nuevo no válido")
         if all(r.get("committee_update") != cu for r in resultados_prev):
             resumen["committee_update"] = cu
+    if peticiones:   # retirar garantía propia y pedir/dejar ser validador: decide la cadena
+        import nint_peticiones as pt
+        resumen.update(pt.al_resumen(list(peticiones)))
     if referidos:   # la cadena registra al invitador (antes del pago de esta época)
         resumen["referrals"] = [{"node": r["nodo"], "inviter": r["invitador"], "sig": r["firma"]} for r in referidos]
     liq["pendientes"] = sorted(rid for rid, e in liq["detalle"].items() if e["decision"] == "pendiente")
@@ -707,6 +713,7 @@ def main():
     p.add_argument("--reclamos", help="carpeta con reclamos firmados (*.json): cuenta donde cobra cada nodo")
     p.add_argument("--chain-id", help="chain_id de la cadena (lo firma cada reclamo)")
     p.add_argument("--referidos", help="carpeta con referidos firmados (*.json): qué nodo invitó a cada nodo")
+    p.add_argument("--peticiones", help="carpeta con retiradas de garantía y peticiones de validador firmadas (*.json)")
     p.add_argument("--red-conf", help="red.json: con \"emision\", la época paga con el calendario v0.7.4")
     p.add_argument("--escaladas", help="carpeta con pedidos y votos de escalada firmados (*.json)")
     p.add_argument("--pesos", help="salida de `nintred pesos` (pesos de voto de la cadena)")
@@ -735,6 +742,8 @@ def main():
         altas = leer_carpeta(a.altas)
         con_cuenta, reclamos = aplicar_reclamos(lista_base(a.anterior, a.nodos), leer_carpeta(a.reclamos), a.chain_id)
         con_cuenta, referidos = aplicar_referidos(con_cuenta, leer_carpeta(a.referidos), a.chain_id)
+        import nint_peticiones as pt
+        peticiones = pt.aplicar(con_cuenta, leer_carpeta(a.peticiones), a.chain_id)
         nodos, admitidas = admitir(con_cuenta, altas)
         sorteo = None
         if a.vdf_T:
@@ -771,7 +780,7 @@ def main():
                                             json.loads(Path(a.textos_ia).read_text()).get("textos") if a.textos_ia else None,
                                             int(red_conf.get("min_clase", 1)), ret,
                                             comite=red_conf.get("comite_nuevo"), pago_partido=bool(red_conf.get("pago_partido")),
-                                            presta_firmante=red_conf.get("presta_firmante"))
+                                            presta_firmante=red_conf.get("presta_firmante"), peticiones=peticiones)
         out = Path(a.salida); out.mkdir(parents=True, exist_ok=True)
         (out / "registros.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in registros))
         (out / "nodos.json").write_text(json.dumps(nodos, indent=1))
@@ -779,6 +788,8 @@ def main():
         (out / "reclamos.jsonl").write_text("".join(json.dumps(r) + "\n" for r in reclamos))
         if referidos:
             (out / "referidos.jsonl").write_text("".join(json.dumps(r) + "\n" for r in referidos))
+        if peticiones:
+            (out / "peticiones.jsonl").write_text("".join(json.dumps(r) + "\n" for r in peticiones))
         if escaladas is not None:
             (out / "escaladas.jsonl").write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in escaladas["entradas"]))
             (out / "pesos.json").write_text(json.dumps(escaladas["pesos"], indent=1))
@@ -823,6 +834,11 @@ def main():
             con_cuenta, referidos = aplicar_referidos(con_cuenta, ref_propuestos, red_conf.get("chain_id"))
             if canonical(referidos) != canonical(ref_propuestos):
                 raise ValueError("la propuesta trae referidos que no son válidos")
+            import nint_peticiones as pt
+            pet_propuestas = leer_jsonl(d / "peticiones.jsonl")
+            peticiones = pt.aplicar(con_cuenta, pet_propuestas, red_conf.get("chain_id"))
+            if canonical(peticiones) != canonical(pet_propuestas):
+                raise ValueError("la propuesta trae retiradas o peticiones de validador que no son válidas")
             comprobar_lista(nodos, con_cuenta, altas)
         except (ValueError, AttributeError, TypeError) as e:
             sys.exit(f"NO FIRMO: {e}")
@@ -851,7 +867,7 @@ def main():
                                                    motor_propuesto(export), bool(red_conf.get("liquidacion_corta")),
                                                    referidos, textos_propuestos(export), int(red_conf.get("min_clase", 1)), ret,
                                                    comite=red_conf.get("comite_nuevo"), pago_partido=bool(red_conf.get("pago_partido")),
-                                            presta_firmante=red_conf.get("presta_firmante"))
+                                            presta_firmante=red_conf.get("presta_firmante"), peticiones=peticiones)
         except ValueError as e:
             sys.exit(f"NO FIRMO: {e}")
         if canonical(export2) != canonical(export) or canonical(checkpoint2) != canonical(checkpoint):

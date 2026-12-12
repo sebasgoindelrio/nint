@@ -22,6 +22,9 @@ firmado por la clave del nodo, y cada nodo y cada firmante vuelve a comprobar la
   GET  /v1/reclamo/<clave>           {"estado": "hecho" (con "cuenta") | "pendiente" | "ninguno"}
   POST /v1/referido                  {"tipo":"referido","nodo","invitador","firma"}: qué nodo me invitó (una vez)
   GET  /v1/referido/<clave>          {"estado": "hecho" | "pendiente" | "ninguno", "invitador"}
+  POST /v1/peticion                  retirar garantía {"tipo":"retiro","nodo","cantidad","hora","firma"} o ser
+                                     validador {"tipo":"validador","nodo","pub_key","pop","hora","firma"} (nint_peticiones)
+  GET  /v1/peticion/<clave>          {"retiro": {...} | null, "validador": {...} | null}: pendientes de entrar en una época
   POST /v1/escalada                  pedido o voto de escalada firmado por un nodo admitido (regla 8)
   GET  /v1/escaladas                 escaladas abiertas tras la última época liquidada (para votar)
   POST /v1/trabajo                   {"id","refund":cosmos1…,"minimo"}: un laboratorio registra un trabajo
@@ -63,7 +66,7 @@ DISTRIBUIDOS = {"instalar-nodo.sh", "instalar-nodo.ps1", "ciclo_nodo.py", "buzon
                 "nint_app.py", "nint_puente_mac.py",
                 "SHA256SUMS.firma", "nint_codigo_firmado.py"}
 EPOCA_FICHEROS = {"export.json", "checkpoint.json", "registros.jsonl", "nodos.json", "modelos.json", "altas.jsonl", "reclamos.jsonl", "referidos.jsonl",
-                  "escaladas.jsonl", "pesos.json", "tesoreria.jsonl", "trabajos.jsonl", "incluidos.json", "pendientes.json", "retencion.json", "paquete.json", "LIQUIDADA"}
+                  "peticiones.jsonl", "escaladas.jsonl", "pesos.json", "tesoreria.jsonl", "trabajos.jsonl", "incluidos.json", "pendientes.json", "retencion.json", "paquete.json", "LIQUIDADA"}
 FICHERO = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$")
 
 
@@ -145,6 +148,7 @@ class Buzon:
         (self.datos / "altas").mkdir(parents=True, exist_ok=True)
         (self.datos / "reclamos").mkdir(parents=True, exist_ok=True, mode=0o755)
         (self.datos / "referidos").mkdir(parents=True, exist_ok=True, mode=0o755)
+        (self.datos / "peticiones").mkdir(parents=True, exist_ok=True, mode=0o755)
         (self.datos / "escaladas").mkdir(parents=True, exist_ok=True, mode=0o755)
         (self.datos / "tesoreria").mkdir(parents=True, exist_ok=True, mode=0o755)
         (self.datos / "trabajos").mkdir(parents=True, exist_ok=True, mode=0o755)
@@ -273,6 +277,30 @@ class Buzon:
         if f.exists():
             return {"estado": "pendiente", "invitador": leer_json(f, {}).get("invitador")}
         return {"estado": "ninguno"}
+
+    def peticion(self, d: dict) -> tuple[int, dict]:
+        """Retirar la garantía propia o pedir (dejar) ser validador, firmado por el nodo. Solo nodos admitidos.
+        Se guarda una por nodo y tipo (la de hora más alta) hasta que entra en una época; decide la cadena."""
+        import nint_peticiones as pt
+        if not pt.valida(d, self.red()["chain_id"]):
+            return 400, {"error": "petición mal firmada o incompleta"}
+        if d["nodo"] not in leer_json(Path(self.conf["nodos"]), {}):
+            return 403, {"error": "el nodo todavía no está admitido"}
+        p = {k: d.get(k, "") for k in pt.CAMPOS[d["tipo"]]}
+        f = self.datos / "peticiones" / f"{d['tipo']}-{d['nodo']}.json"
+        with self.cerrojo:
+            viejo = leer_json(f, None)
+            if isinstance(viejo, dict) and viejo.get("hora", 0) >= p["hora"]:
+                return 200, {"estado": "pendiente", "peticion": viejo}
+            if not f.exists() and len(list((self.datos / "peticiones").glob("*.json"))) >= 10000:
+                return 503, {"error": "demasiadas peticiones pendientes"}
+            f.write_text(json.dumps(p))
+        return 200, {"estado": "pendiente", "peticion": p}
+
+    def estado_peticion(self, k: str) -> dict:
+        if not HEX64.match(k):
+            return {"retiro": None, "validador": None}
+        return {t: leer_json(self.datos / "peticiones" / f"{t}-{k}.json", None) for t in ("retiro", "validador")}
 
     def escalada(self, d: dict) -> tuple[int, dict]:
         import nint_escalada as es
@@ -814,6 +842,8 @@ def manejador(b: Buzon):
                 return self.responder(200, b.estado_reclamo(partes[2]))
             if len(partes) == 3 and partes[:2] == ["v1", "referido"]:
                 return self.responder(200, b.estado_referido(partes[2]))
+            if len(partes) == 3 and partes[:2] == ["v1", "peticion"]:
+                return self.responder(200, b.estado_peticion(partes[2]))
             if partes == ["v1", "escaladas"]:
                 return self.responder(200, b.escaladas_abiertas())
             if partes == ["v1", "motor"]:
@@ -866,6 +896,12 @@ def manejador(b: Buzon):
                 except ValueError:
                     return self.responder(400, {"error": "JSON no válido"})
                 return self.responder(*b.referido(d if isinstance(d, dict) else {}))
+            if self.path == "/v1/peticion":
+                try:
+                    d = json.loads(cuerpo)
+                except ValueError:
+                    return self.responder(400, {"error": "JSON no válido"})
+                return self.responder(*b.peticion(d if isinstance(d, dict) else {}))
             if self.path == "/v1/trabajo":
                 try:
                     d = json.loads(cuerpo)
