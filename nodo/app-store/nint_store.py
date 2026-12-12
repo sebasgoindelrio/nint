@@ -910,6 +910,10 @@ def avisar_votaciones():
 
 
 def ciclo():
+    if (DATOS / "trasladado.json").exists():           # el nodo funciona ahora en otro equipo (Copia y traspaso)
+        parar_presta()
+        poner_estado(fase="moved", ultimo_ciclo=ahora())
+        return
     poner_estado(fase="working", inicio_ciclo=ahora())
     preparar_codigo()
     if not leer_estado().get("clave") or not leer_estado().get("alta_pedida"):
@@ -1123,6 +1127,8 @@ TEXTOS = {
         "err_network": "Can't reach the NINT network. Your work is kept and sent when it comes back.",
         "err_prepare": "The node couldn't get ready. NINT will try again by itself.",
         "err_other": "Something went wrong in the last run. NINT will try again by itself.",
+        "moved": "Running on another computer", "backup": "Backup and transfer…",
+        "sub_moved": "This node now runs on another computer, so this one no longer works for it. You can uninstall NINT here, or bring the node back with Details → Backup and transfer.",
         "lang": "ES",
     },
     "es": {
@@ -1180,6 +1186,8 @@ TEXTOS = {
         "err_network": "No se puede hablar con la red NINT. Tu trabajo se guarda y se envía cuando vuelva.",
         "err_prepare": "El nodo no pudo prepararse. NINT lo volverá a intentar solo.",
         "err_other": "Algo falló en el último trabajo. NINT lo volverá a intentar solo.",
+        "moved": "Funciona en otro equipo", "backup": "Copia y traspaso…",
+        "sub_moved": "Este nodo funciona ahora en otro equipo, así que este ya no trabaja para él. Puedes desinstalar NINT aquí, o volver a traer el nodo con Detalles → Copia y traspaso.",
         "lang": "EN",
     },
 }
@@ -1431,6 +1439,20 @@ def ventana():
                        command=cambiar_prestar).pack(anchor="w", pady=(14, 0))
         etiqueta(v, T("lend_note"), 9, GRIS).pack(anchor="w", pady=(6, 0))
 
+    def abrir_copia(padre):
+        """Copia y traspaso del nodo (nint_copia.py, en app\\nodo): mismo nodo en otro equipo, sin Keplr."""
+        import nint_copia
+
+        def al_cambiar(pub):
+            poner_estado(clave=pub, nodo_pub=pub, alta=None, alta_pedida=None, invitacion=None, fundador=None,
+                         fundador_dia=None, error=None, error_detalle=None)
+            refrescar()
+        nint_copia.dialogo(tk, padre, ajustes()["idioma"], CONF, URL,
+                           {"etiqueta": etiqueta, "boton": boton, "F": F,
+                            "colores": {"NEGRO": NEGRO, "PANEL": PANEL, "GRIS": GRIS, "ORO": ORO, "BLANCO": BLANCO,
+                                        "ROJO": ROJO, "VERDE": VERDE}},
+                           al_cambiar=al_cambiar, log=log)
+
     def abrir_detalles():
         v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("details")); v.resizable(False, False)
         e = leer_estado()
@@ -1447,6 +1469,7 @@ def ventana():
                 os.startfile(str(LOG))                  # noqa: solo Windows
         boton(f, T("log"), abrir_registro).pack(side="left")
         boton(f, T("diag"), copiar_diagnostico).pack(side="left", padx=(8, 0))
+        boton(f, T("backup"), lambda: abrir_copia(v), primario=True).pack(side="left", padx=(8, 0))
         # La cuenta del nodo se ve en la web (la app de la Store no enseña cifras de NINT). La clave va
         # tras «#»: el navegador no la manda al servidor con la página, solo la usa la propia página.
         clave_web = e.get("clave") or ""
@@ -1536,7 +1559,7 @@ def ventana():
     # ---- refresco
     def dibujar_anillo(fase: str):
         cv = st["w"]["anillo"]; cv.delete("all")
-        color = {"paused": GRIS, "paused_battery": GRIS, "error": ROJO}.get(fase, ORO)
+        color = {"paused": GRIS, "paused_battery": GRIS, "error": ROJO, "moved": GRIS}.get(fase, ORO)
         cx = cy = 66; rr = 48; t = 6
         gira = fase in ("working", "downloading", "starting", "preparing")
         a = st["angulo"] if gira else 90.0
@@ -1550,8 +1573,8 @@ def ventana():
 
     def refrescar(animar=False):
         w = st["w"]; e = leer_estado()
-        fase = "paused" if PAUSA.exists() else (e.get("fase") or "preparing")
-        if fase not in ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error", "signer_only"):
+        fase = "moved" if (DATOS / "trasladado.json").exists() else "paused" if PAUSA.exists() else (e.get("fase") or "preparing")
+        if fase not in ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error", "signer_only", "moved"):
             fase = "preparing"                         # textos de versiones anteriores
         w["fase"].config(text=T(fase), fg=ROJO if fase == "error" else BLANCO)
         sub = T("sub_" + fase)
@@ -1565,7 +1588,7 @@ def ventana():
             h = a_local(e.get("hasta"))
             sub = sub.format(h=h.strftime("%H:%M") if h else "…")
         w["sub"].config(text=sub)
-        w["calma"].config(text="" if fase in ("paused", "error") else T("calm"))
+        w["calma"].config(text="" if fase in ("paused", "error", "moved") else T("calm"))
         mods = st.setdefault("mods", [modelo_legible(n) for n in modelos_auditados()])
         w["modelo"].config(text=(T("testing") + ": " + "; ".join(
             f"{t}, {T('by')} {emp}" if emp else t for t, emp in mods)) if mods else "")

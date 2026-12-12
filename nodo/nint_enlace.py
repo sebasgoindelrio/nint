@@ -9,7 +9,7 @@
                lo ya ganado en la época siguiente. Sin --cuenta, dice cómo va el reclamo.
 Uso: nint_enlace.py --config nodo.json --url https://IP alta|estado|sincronizar|reclamar
 """
-import argparse, datetime as dt, json, ssl, sys, time, urllib.error, urllib.request
+import argparse, datetime as dt, json, re, secrets, ssl, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -20,8 +20,8 @@ from nint_nodo import cargar_clave, firmar, publica, firma_valida   # noqa: E402
 CTX = None   # con https: solo se confía en el certificado del buzón que trajo el instalador (buzon.pem)
 
 
-def pedir(url, datos: bytes | None = None, tipo="application/json", timeout=60):
-    req = urllib.request.Request(url, datos, {"Content-Type": tipo} if datos is not None else {})
+def pedir(url, datos: bytes | None = None, tipo="application/json", timeout=60, cabeceras: dict | None = None):
+    req = urllib.request.Request(url, datos, {**({"Content-Type": tipo} if datos is not None else {}), **(cabeceras or {})})
 
     for intento in range(5):
         try:
@@ -31,6 +31,49 @@ def pedir(url, datos: bytes | None = None, tipo="application/json", timeout=60):
             if e.code != 429 or intento == 4:
                 raise
             time.sleep(15 * (intento + 1))   # el buzón pide calma: esperar y reintentar
+
+
+# ---- un solo equipo por nodo (nint_copia.py hace la copia y el traspaso; esto es lo que hace cada ciclo)
+
+def equipo(d: Path) -> str:
+    """Identificador al azar de esta instalación (el mismo que usa nint_copia)."""
+    f = d / "equipo.id"
+    try:
+        e = f.read_text().strip()
+        if re.fullmatch(r"[0-9a-f]{32}", e):
+            return e
+    except OSError:
+        pass
+    e = secrets.token_hex(16)
+    f.write_text(e)
+    return e
+
+
+def marcar_trasladado(d: Path, hora):
+    (d / "trasladado.json").write_text(json.dumps({"hora": hora, "visto": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}))
+
+
+def traslado(d: Path, url: str, clave, mia: str) -> bool:
+    """True si este nodo funciona ahora en otro equipo (y deja la marca que miran el ciclo, la ventana y prestar
+    memoria). Si este equipo recuperó el nodo sin conexión, aquí manda el aviso pendiente. Buzón viejo: False."""
+    if (d / "trasladado.json").exists():
+        return True
+    if (d / "traslado-pendiente").exists():
+        fila = firmar(clave, {"tipo": "traslado", "clave_publica": mia, "equipo": equipo(d),
+                              "hora": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        try:
+            pedir(url + "/v1/traslado", json.dumps(fila).encode())
+            (d / "traslado-pendiente").unlink(missing_ok=True)
+        except Exception:
+            pass
+    try:
+        t = json.loads(pedir(url + f"/v1/traslado/{mia}"))
+    except Exception:
+        return False
+    if t.get("equipo") and t["equipo"] != equipo(d):
+        marcar_trasladado(d, t.get("hora"))
+        return True
+    return False
 
 
 def main():
@@ -197,6 +240,10 @@ def main():
             sys.exit(f"el buzón no aceptó el pedido: {e.read().decode(errors='replace')}")
         return
 
+    # Traslado (nint_copia): si este nodo ya funciona en otro equipo, aquí no se sube nada.
+    if traslado(d, url, clave, mia):
+        print(json.dumps({"trasladado": True}))
+        return
     red = json.loads(pedir(url + "/v1/red"))
     # Los pares que el nodo ya recibe por otra vía (config "pares") no se bajan aquí.
     fijos = set(cfg.get("pares", {})) | set(cfg.get("pares", {}).values())
@@ -298,7 +345,16 @@ def main():
                 fin = corte if corte - ya <= 1_500_000 else datos.rfind(b"\n", ya, ya + 1_500_000) + 1
                 if fin <= ya:
                     fin = corte
-                r = json.loads(pedir(url + "/v1/registros", datos[ya:fin], "application/x-ndjson", timeout=300))
+                try:
+                    r = json.loads(pedir(url + "/v1/registros", datos[ya:fin], "application/x-ndjson", timeout=300,
+                                         cabeceras={"X-NINT-Equipo": equipo(d)}))
+                except urllib.error.HTTPError as e:
+                    if e.code == 409 and b"trasladado" in e.read():
+                        marcar_trasladado(d, None)
+                        est_p.write_text(json.dumps(est))
+                        print(json.dumps({"trasladado": True}))
+                        return
+                    raise
                 subidos += r.get("guardados", 0)
                 ya = fin
             est["subido"][clave_est] = corte

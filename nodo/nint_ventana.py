@@ -98,6 +98,8 @@ TEXTOS = {
         "val_note": "A validator is a server that signs the network's blocks. Create it with the NINT guide, then write its IP address here. It enters only if your node already has its own deposit complete and 7 days active.",
         "val_ip": "Server IP address", "val_send": "Ask to be a validator", "val_leave": "Stop being a validator",
         "val_sent": "Request sent. It is decided with the next epochs.", "val_bad": "That server doesn't answer with a valid NINT key. Check the IP address.",
+        "moved": "Running on another computer", "backup": "Backup and transfer…",
+        "sub_moved": "This node now runs on another computer, so this one no longer works for it. You can uninstall NINT here, or bring the node back with Details → Backup and transfer.",
         "lang": "ES",
     },
     "es": {
@@ -169,6 +171,8 @@ TEXTOS = {
         "val_note": "Un validador es un servidor que firma los bloques de la red. Créalo con la guía de NINT y escribe aquí su dirección IP. Solo entra si tu nodo ya tiene su depósito propio completo y 7 días activo.",
         "val_ip": "Dirección IP del servidor", "val_send": "Pedir ser validador", "val_leave": "Dejar de ser validador",
         "val_sent": "Petición enviada. Se decide en las próximas épocas.", "val_bad": "Ese servidor no responde con una clave de NINT válida. Revisa la dirección IP.",
+        "moved": "Funciona en otro equipo", "backup": "Copia y traspaso…",
+        "sub_moved": "Este nodo funciona ahora en otro equipo, así que este ya no trabaja para él. Puedes desinstalar NINT aquí, o volver a traer el nodo con Detalles → Copia y traspaso.",
         "lang": "EN",
     },
 }
@@ -183,7 +187,7 @@ MESES = {"en": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(),
 NEGRO, PANEL, BORDE = "#050507", "#111116", "#26262e"
 ORO, ORO_SUAVE, BLANCO, GRIS = "#e9d7a6", "#8a7d5c", "#f2f0ea", "#8d8c93"
 ROJO, VERDE = "#e0796b", "#9fd3a5"
-FASES = ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error", "signer_only")
+FASES = ("working", "waiting", "paused", "paused_battery", "starting", "downloading", "error", "signer_only", "moved")
 GIRA = ("working", "downloading", "starting", "preparing")
 
 
@@ -441,6 +445,7 @@ def ventana(P):
         f = tk.Frame(v, bg=NEGRO); f.pack(anchor="w", pady=(12, 0))
         boton(f, T("log"), P.abrir_registro).pack(side="left")
         boton(f, T("diag"), copiar_diagnostico).pack(side="left", padx=(8, 0))
+        boton(f, T("backup"), lambda: abrir_copia(v), primario=True).pack(side="left", padx=(8, 0))
         fu = e.get("fundador") or {}
         if fu.get("orden"):
             etiqueta(v, T("founder"), 9, GRIS).pack(anchor="w", pady=(12, 0))
@@ -486,6 +491,29 @@ def ventana(P):
                     r.after(0, lambda: msg.config(text=T("net_err"), fg=ROJO))
             en_hilo(trabajo)
         boton(rc, T("claim_copy"), copiar_reclamo, primario=True).pack(side="left")
+
+    def abrir_copia(padre):
+        """Copia y traspaso del nodo (nint_copia.py): mismo nodo en otro equipo, sin Keplr."""
+        import nint_copia
+
+        def al_cambiar(pub):
+            for f in ("fundador.json",):
+                try:
+                    (P.CONF.parent / f).unlink()
+                except OSError:
+                    pass
+            P.poner_estado(clave=pub, alta=None, alta_pedida=None, nodo_pub=None, invitacion=None, fundador=None,
+                           fundador_dia=None, saldo=None, error=None)
+            refrescar()
+        nint_copia.dialogo(tk, padre, P.ajustes()["idioma"], P.CONF, P.URL,
+                           {"etiqueta": etiqueta, "boton": boton, "F": F,
+                            "colores": {"NEGRO": NEGRO, "PANEL": PANEL, "GRIS": GRIS, "ORO": ORO, "BLANCO": BLANCO,
+                                        "ROJO": ROJO, "VERDE": VERDE}},
+                           al_cambiar=al_cambiar, log=P.log)
+
+    def movido() -> bool:
+        d = getattr(P, "DATOS", None)
+        return bool(d) and os.path.exists(os.path.join(str(d), "trasladado.json"))
 
     def peticion(padre, args, ok, aviso=None):
         """Firma y envía una petición (nint_app.py) en otro hilo; ok/val_bad/net_err en aviso o en un mensaje."""
@@ -585,7 +613,7 @@ def ventana(P):
     # ---- refresco
     def dibujar_anillo(fase: str):
         cv = st["w"]["anillo"]; cv.delete("all")
-        color = {"paused": GRIS, "paused_battery": GRIS, "error": ROJO}.get(fase, ORO)
+        color = {"paused": GRIS, "paused_battery": GRIS, "error": ROJO, "moved": GRIS}.get(fase, ORO)
         cx = cy = 66; rr = 48; t = 6
         a = st["angulo"] if fase in GIRA else 90.0
         cv.create_arc(cx - rr, cy - rr, cx + rr, cy + rr, start=a, extent=-316, style="arc", outline=color, width=t)
@@ -597,7 +625,7 @@ def ventana(P):
 
     def refrescar():
         w = st["w"]; e = P.leer_estado()
-        fase = "paused" if P.pausado() else (e.get("fase") or "preparing")
+        fase = "moved" if movido() else "paused" if P.pausado() else (e.get("fase") or "preparing")
         if fase not in FASES:
             fase = "preparing"                         # textos de versiones anteriores
         w["fase"].config(text=T(fase), fg=ROJO if fase == "error" else BLANCO)
@@ -612,7 +640,7 @@ def ventana(P):
             h = a_local(e.get("hasta"))
             sub = sub.format(h=h.strftime("%H:%M") if h else "…")
         w["sub"].config(text=sub)
-        w["calma"].config(text="" if fase in ("paused", "error") else T("calm"))
+        w["calma"].config(text="" if fase in ("paused", "error", "moved") else T("calm"))
         mods = st.setdefault("mods", [modelo_legible(n) for n in (P.modelos() or [])])
         w["modelo"].config(text=(T("testing") + ": " + "; ".join(
             f"{t}, {T('by')} {emp}" if emp else t for t, emp in mods)) if mods else "")

@@ -90,6 +90,7 @@ cp "$B/SHA256SUMS.red" "$W/app/nodo/SHA256SUMS"
 cp "$B/SHA256SUMS.red.firma" "$W/app/nodo/SHA256SUMS.firma"
 # El código que va en el paquete no se baja nunca más de la red desde la app: lo que no es del paquete se borra.
 cp "$AQUI/nint_store.py" "$W/app/"
+cp "$NODO/nint_copia.py" "$W/app/"            # 0.1.10: Copia y traspaso del nodo (lo usa la ventana)
 printf '%s' "$URL" > "$W/app/url"; printf '%s' "$VERSION" > "$W/app/version"
 cp "$AQUI"/assets/*.png "$W/assets/"        # logotipos dorados (dibujar_iconos.py)
 sed "s/__VERSION__/$VERSION/" "$AQUI/AppxManifest.xml" > "$W/AppxManifest.xml"
