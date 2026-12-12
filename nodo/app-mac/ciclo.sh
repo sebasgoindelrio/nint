@@ -45,6 +45,9 @@ if curl -fsSL --proto =https -o "$N/SHA256SUMS" "$URL/archivos/SHA256SUMS" 2>/de
 fi
 rm -rf "$N"
 
+# 1b. Nodo pasado a otro equipo (Copia y traspaso, nint_copia.py): este equipo ya no trabaja para él.
+if [ -f "$DATA/datos/trasladado.json" ]; then log "este nodo funciona ahora en otro equipo: este ciclo no trabaja"; exit 0; fi
+
 # 2. Motor: si no responde, se relanza; modelo de la red descargado si falta.
 # (Variante llama.cpp: no hay Ollama; nint_nodo.py arranca llama-server y baja el modelo él mismo.)
 if [ -f "$R/motor_local" ]; then :
@@ -80,6 +83,10 @@ if [ ${#MIA} = 64 ] && [ -f "$RN/nint_firmante_red.py" ] \
    && curl -fsS --proto =https --max-time 60 "$URL/archivos/red.json" 2>/dev/null \
       | "$PY" -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(sys.stdin).get("committee", []) else 1)' "$MIA"; then
   mkdir -p "$F/codigo"; chmod 700 "$F"
+  # Si el nodo se recuperó de una copia (otra llave), el firmante pasa a la llave nueva; la vieja se aparta.
+  if [ -f "$F/clave.pem" ] && [ "$("$PY" -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from nint_nodo import cargar_clave, publica; print(publica(cargar_clave(Path(sys.argv[2]))))' "$C" "$F/clave.pem" 2>/dev/null)" != "$MIA" ]; then
+    mv "$F/clave.pem" "$F/clave-anterior-$(date +%s).pem"
+  fi
   [ -f "$F/clave.pem" ] || { cp "$DATA/datos/clave.pem" "$F/clave.pem"; chmod 600 "$F/clave.pem"; log "firmante: esta llave está en el comité; empieza a firmar"; }
   for f in nint_epoca.py nint_sorteo.py nint_emision.py nint_escalada.py nint_tesoreria.py nint_clientes.py nint_generador.py \
            nint_generador_ia.py nint_nodo.py nint_policy_v2.py nint_firmante.py nint_firmante_red.py nint_codigo_firmado.py modelos.json; do

@@ -753,6 +753,8 @@ class Nodo:
 
     def ciclo(self) -> dict:
         self.dir.mkdir(parents=True, exist_ok=True)
+        if (self.dir / "trasladado.json").exists():    # el nodo funciona ahora en otro equipo (nint_copia)
+            return {"hora": ahora(), "saltado": "trasladado a otro equipo"}
         cerrojo = self.dir / ".cerrojo"
         try:
             fd = os.open(cerrojo, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
