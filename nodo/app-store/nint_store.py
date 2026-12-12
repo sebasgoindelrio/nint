@@ -1,4 +1,4 @@
-"""NINT para la Microsoft Store (Windows 10/11, 64 bits). Versión 0.1.8.
+"""NINT para la Microsoft Store (Windows 10/11, 64 bits). Versión 0.1.9.
 
 Dos modos del mismo programa, los dos sin consola:
   pythonw -m nint_store           ventana: estado del nodo, números, invitación, pausa y ajustes
@@ -27,6 +27,9 @@ en el paquete (carpeta trozo) y nint_presta lo usa solo cuando la red se lo pide
 Novedades de la 0.1.8: se acabó la puesta al día del código desde el servidor (solo la tienda cambia el
 programa); el firmante del comité también usa solo el código del paquete; «prestar memoria» sigue encendido
 por defecto, pero ahora la ventana lo avisa una vez a la vista, con un botón para apagarlo.
+
+Novedades de la 0.1.9: modelo partido «por trozos» (nint_trozos.py en el paquete): al prestar memoria o dirigir,
+este equipo baja de Hugging Face solo las capas que le tocan, no el modelo entero. La ventana no cambia.
 """
 import datetime as dt
 import json
