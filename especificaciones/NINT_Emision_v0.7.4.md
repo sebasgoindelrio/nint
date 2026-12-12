@@ -73,8 +73,8 @@ Fondo y tesorería. El fondo sale de una asignación del génesis que es deuda d
     primera época del tramo 1 es la siguiente a la primera instantánea con
     al menos 21 nodos activos con depósito y ninguna clave con más del
     21 % del peso de turno; antes no se listan tareas. La condición se
-    comprueba una sola vez (D-28). El tope del tramo 1 queda por definir
-    con el piloto (1,000,000 NINT en el ejemplo).
+    comprueba una sola vez (D-28). El tope del tramo 1 es de
+    1,000,000 NINT.
 
 12. Fundador y génesis. El fundador no recibe tokens. El génesis lleva una
     sola asignación: F = 0.07 x tope_1 NINT a la cuenta del fondo puente,
@@ -174,8 +174,8 @@ Sin cambios: recorte del 10 %, ventana de 6 a 18 meses, 80/20, banda de
 N, N_1, unidad mínima, umbral de la cola 0.011 x tope_1, lanzamiento un
 29 de noviembre, pago directo.
 
-## Por definir con el piloto
-Tope del tramo 1, el año del lanzamiento, el reparto 80/20 si se acuerda
+## Parámetros que se publican antes del lanzamiento
+El año del lanzamiento, el reparto 80/20 si se acuerda
 otro y los usos de la tesorería además de recargar el fondo. Con
 crecimiento muy rápido, cuando N choca con el techo de 400,000 h_ref, la
 bolsa de excedentes puede no alcanzar; esas horas siguen cobrando la

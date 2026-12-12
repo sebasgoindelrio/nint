@@ -1,4 +1,4 @@
-"""Copia de seguridad y restauración verificada del estado del piloto NINT.
+"""Copia de seguridad y restauración verificada del estado de un servidor NINT.
 
 Estado esperado (como en /var/lib/nint):
   bundle.json            cierre certificado publicado (reemplazo atómico)

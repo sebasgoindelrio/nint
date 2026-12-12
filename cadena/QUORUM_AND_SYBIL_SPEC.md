@@ -25,7 +25,8 @@ El prototipo ejecutable de estas reglas está validado en Python en [nint_sybil_
   - Registrar el `operator_id` / fianza mínima en el alta de auditores y verificar en la capa de época (`nint_sybil_quorum.py`) que ningún par en `audit_pairs` comparta `operator_id`, además de asignar un tercer nodo `tie_breaker` cuando el par discrepa.
 
 ## 4. Decisión explícita sobre créditos Python históricos vs Cosmos
-- Dejar documentado en génesis de red si los créditos Python previos a Cosmos (`evidencia/nint-phone-bundle.json`, épocas 1..15+) se consideran **solo registro histórico de piloto** (arranque limpio con saldo 0 en mainnet) o si se importan como snapshot congelado en `InitChain`, evitando mezclar ambas historias contables.
+- Dejar documentado en génesis de red si los créditos Python previos a Cosmos (`evidencia/nint-phone-bundle.json`, épocas 1..15+) se consideran **solo registro histórico** (arranque limpio con saldo 0 en mainnet) o si se importan como snapshot congelado en `InitChain`, evitando mezclar ambas historias contables.
+  - **Decidido (2026-12-11):** arranque con saldo 0 para todos, sin premine; de la primera etapa pasan solo el número de fundador y las relaciones de invitación.
 
 ## Actualización 2026-12-07: Verificación v0.4.3
 

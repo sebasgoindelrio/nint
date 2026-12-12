@@ -1,4 +1,4 @@
-"""Simulacro de recuperación del piloto con identidades de ensayo.
+"""Simulacro de recuperación de un servidor NINT con identidades de ensayo.
 
 No toca el servidor ni usa claves reales. Parte de un registro certificado
 real (por defecto evidencia/nint-phone-bundle.json), lo vuelve a certificar
