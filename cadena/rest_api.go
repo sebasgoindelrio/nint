@@ -145,6 +145,7 @@ func RPCProxyHandler(rpcURL string) (http.Handler, error) {
 	wsBackend := "ws://" + target.Host + "/websocket"
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	limit := newRateLimit()
+	conns := &wsConns{peers: map[string]int{}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
@@ -160,6 +161,11 @@ func RPCProxyHandler(rpcURL string) (http.Handler, error) {
 		path := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/rpc"), "/")
 		switch {
 		case path == "/websocket":
+			if !conns.acquire(ip) {
+				http.Error(w, "demasiadas conexiones; prueba en un minuto", http.StatusTooManyRequests)
+				return
+			}
+			defer conns.release(ip)
 			client, err := upgrader.Upgrade(w, r, nil)
 			if err != nil {
 				return
@@ -170,11 +176,41 @@ func RPCProxyHandler(rpcURL string) (http.Handler, error) {
 				return
 			}
 			defer backend.Close()
+			// gorilla no admite dos escrituras a la vez en la misma conexión: todo pasa por send.
+			var wmu sync.Mutex
+			send := func(t int, msg []byte) error {
+				wmu.Lock()
+				defer wmu.Unlock()
+				_ = client.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				return client.WriteMessage(t, msg)
+			}
 			client.SetReadLimit(64 << 10)
+			_ = client.SetReadDeadline(time.Now().Add(90 * time.Second))
+			client.SetPongHandler(func(string) error { return client.SetReadDeadline(time.Now().Add(90 * time.Second)) })
+			done := make(chan struct{})
+			defer close(done)
+			go func() {
+				t := time.NewTicker(30 * time.Second)
+				defer t.Stop()
+				for {
+					select {
+					case <-done:
+						return
+					case <-t.C:
+						wmu.Lock()
+						err := client.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second))
+						wmu.Unlock()
+						if err != nil {
+							client.Close()
+							return
+						}
+					}
+				}
+			}()
 			go func() {
 				for {
 					t, msg, err := backend.ReadMessage()
-					if err != nil || client.WriteMessage(t, msg) != nil {
+					if err != nil || send(t, msg) != nil {
 						client.Close()
 						return
 					}
@@ -186,7 +222,9 @@ func RPCProxyHandler(rpcURL string) (http.Handler, error) {
 					return
 				}
 				if !limit.allow(ip, false) || !rpcCallsAllowed(msg, wsAllowed) {
-					_ = client.WriteMessage(websocket.TextMessage, []byte(`{"jsonrpc":"2.0","id":-1,"error":{"code":-32601,"message":"método no permitido o demasiadas peticiones"}}`))
+					if send(websocket.TextMessage, []byte(`{"jsonrpc":"2.0","id":-1,"error":{"code":-32601,"message":"método no permitido o demasiadas peticiones"}}`)) != nil {
+						return
+					}
 					continue
 				}
 				if backend.WriteMessage(t, msg) != nil {
@@ -213,6 +251,38 @@ func RPCProxyHandler(rpcURL string) (http.Handler, error) {
 		}
 		proxy.ServeHTTP(w, r)
 	}), nil
+}
+
+// wsConns limita los websockets abiertos: 5 por IP y 200 en total.
+type wsConns struct {
+	mu    sync.Mutex
+	total int
+	peers map[string]int
+}
+
+const (
+	wsPerIP = 5
+	wsTotal = 200
+)
+
+func (c *wsConns) acquire(ip string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.total >= wsTotal || c.peers[ip] >= wsPerIP {
+		return false
+	}
+	c.total++
+	c.peers[ip]++
+	return true
+}
+
+func (c *wsConns) release(ip string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.total--
+	if c.peers[ip]--; c.peers[ip] <= 0 {
+		delete(c.peers, ip)
+	}
 }
 
 // Límite por IP: enviar no cuesta comisión, así que sin límite cualquiera podría llenar los bloques.

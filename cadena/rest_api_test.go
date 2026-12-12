@@ -40,3 +40,19 @@ func TestRPCAllowList(t *testing.T) {
 		t.Fatal("websocket allow list")
 	}
 }
+
+func TestWebsocketConnLimit(t *testing.T) {
+	c := &wsConns{peers: map[string]int{}}
+	for i := 0; i < wsPerIP; i++ {
+		if !c.acquire("1.1.1.1") {
+			t.Fatal("refused too early")
+		}
+	}
+	if c.acquire("1.1.1.1") || !c.acquire("2.2.2.2") {
+		t.Fatal("per-IP limit")
+	}
+	c.release("1.1.1.1")
+	if !c.acquire("1.1.1.1") {
+		t.Fatal("release")
+	}
+}
