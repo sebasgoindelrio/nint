@@ -6,6 +6,11 @@
   votaciones                lista de votaciones abiertas, con mi voto y mi delegado
   votar --id X --voto si|no firma y envía el voto
   delegar --a CLAVE         delega el voto (CLAVE vacía = quitar la delegación)
+  validador --ip IP         pide ser validador con el servidor del kit (lee http://IP/identidad.json);
+                            también --pub HEX --pop HEX si se copian a mano (nint_peticiones, red definitiva)
+  dejar-validador           deja de ser validador
+  retirar [--cantidad N]    retira la garantía propia (N en unint; sin N, toda); llega a los 7 días
+  peticiones                retiradas y peticiones de validador pendientes de entrar en una época
 Uso: nint_app.py --config nodo.json --url https://nint.ch ORDEN
 """
 import argparse, base64, hashlib, json, ssl, sys, time, urllib.error, urllib.request
@@ -62,8 +67,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--url", required=True)
-    ap.add_argument("orden", choices=("fundador", "codigo", "votaciones", "votar", "delegar"))
+    ap.add_argument("orden", choices=("fundador", "codigo", "votaciones", "votar", "delegar", "validador",
+                                      "dejar-validador", "retirar", "peticiones"))
     ap.add_argument("--id"); ap.add_argument("--voto", choices=("si", "no")); ap.add_argument("--a", default=None)
+    ap.add_argument("--ip"); ap.add_argument("--pub"); ap.add_argument("--pop")
+    ap.add_argument("--cantidad", type=int, default=0)
     a = ap.parse_args()
     cfg = json.loads(a.config.read_text())
     d = (a.config.parent / cfg.get("dir", "datos")).resolve()
@@ -101,6 +109,40 @@ def main():
             fila = {"tipo": "delegacion", "node": mia, "delegado": delegado, "hora": hora,
                     "sig": firma_delegacion(clave, cid, mia, delegado, hora)}
             out = json.loads(pedir(url + "/v1/delegacion", json.dumps(fila).encode()) or b"{}")
+        elif a.orden in ("validador", "dejar-validador", "retirar"):
+            import nint_peticiones as pt
+            cid = json.loads(pedir(url + "/v1/red"))["chain_id"]
+            hora = int(time.time())
+            # La cadena y el buzón solo aceptan una petición más nueva que la anterior del
+            # mismo tipo: si hubo otra en este mismo segundo (o el reloj va atrás), un segundo más.
+            try:
+                previa = json.loads(pedir(f"{url}/v1/peticion/{mia}")).get(
+                    "retiro" if a.orden == "retirar" else "validador") or {}
+                hora = max(hora, int(previa.get("hora", 0)) + 1)
+            except Exception:
+                pass
+            if a.orden == "retirar":
+                if a.cantidad < 0:
+                    sys.exit("--cantidad no puede ser negativa")
+                fila = pt.firmar_retiro(clave, cid, mia, a.cantidad, hora)
+            elif a.orden == "dejar-validador":
+                fila = pt.firmar_validador(clave, cid, mia, "", "", hora)
+            else:
+                pub, pop = (a.pub or "").strip().lower(), (a.pop or "").strip().lower()
+                if a.ip and not pub:
+                    ip = a.ip.strip()
+                    if not all(c.isalnum() or c in ".:-[]" for c in ip):
+                        sys.exit("--ip no válida")
+                    ident = json.loads(pedir(f"http://{ip}/identidad.json", timeout=20))
+                    pub, pop = ident.get("pub_key_hex", ""), ident.get("pop", "")
+                fila = pt.firmar_validador(clave, cid, mia, pub, pop, hora)
+                if not pt.valida(fila, cid):
+                    sys.exit("la clave del servidor validador no es válida (pub_key_hex y pop de `nintred identidad`)")
+            out = json.loads(pedir(url + "/v1/peticion", json.dumps(fila).encode()) or b"{}")
+            if a.orden == "validador":
+                out["pub_key"] = fila["pub_key"]
+        elif a.orden == "peticiones":
+            out = json.loads(pedir(f"{url}/v1/peticion/{mia}"))
     except urllib.error.HTTPError as e:
         out = {"error": e.code, "detalle": e.read().decode(errors="replace")[:300]}
     except (urllib.error.URLError, OSError) as e:

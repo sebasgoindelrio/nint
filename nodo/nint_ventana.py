@@ -92,6 +92,12 @@ TEXTOS = {
         "uninstall_q": "Uninstall the NINT node? The background tasks stop and the app goes to the Trash. "
                        "The node key and its data can be kept (to reinstall and keep what is pending) or also go to the Trash.",
         "uninstall_keep": "Keep the data", "uninstall_all": "Delete the data too", "cancel": "Cancel",
+        "wd_btn": "Withdraw my deposit", "wd_q": "Withdraw your own deposit ({n} NINT)?\n\nFrom now on it no longer counts: you lose your vote until you have a deposit again. It reaches your account in 7 days. During those days, fines can still apply to it.",
+        "wd_yes": "Withdraw", "wd_sent": "Request sent. It is applied with the next epoch.",
+        "val_btn": "I have a server: be a validator", "val_title": "Validator",
+        "val_note": "A validator is a server that signs the network's blocks. Create it with the NINT guide, then write its IP address here. It enters only if your node already has its own deposit complete and 7 days active.",
+        "val_ip": "Server IP address", "val_send": "Ask to be a validator", "val_leave": "Stop being a validator",
+        "val_sent": "Request sent. It is decided with the next epochs.", "val_bad": "That server doesn't answer with a valid NINT key. Check the IP address.",
         "lang": "ES",
     },
     "es": {
@@ -157,6 +163,12 @@ TEXTOS = {
         "uninstall_q": "¿Desinstalar el nodo NINT? Se paran las tareas en segundo plano y la app va a la Papelera. "
                        "La clave del nodo y sus datos se pueden conservar (para reinstalar y seguir cobrando lo pendiente) o mandar también a la Papelera.",
         "uninstall_keep": "Conservar los datos", "uninstall_all": "Borrar también los datos", "cancel": "Cancelar",
+        "wd_btn": "Retirar mi depósito", "wd_q": "¿Retirar tu depósito propio ({n} NINT)?\n\nDesde ahora deja de contar: pierdes el voto hasta volver a tener depósito. Llega a tu cuenta en 7 días. Durante esos días todavía se le pueden aplicar multas.",
+        "wd_yes": "Retirar", "wd_sent": "Petición enviada. Se aplica con la próxima época.",
+        "val_btn": "Tengo un servidor: ser validador", "val_title": "Validador",
+        "val_note": "Un validador es un servidor que firma los bloques de la red. Créalo con la guía de NINT y escribe aquí su dirección IP. Solo entra si tu nodo ya tiene su depósito propio completo y 7 días activo.",
+        "val_ip": "Dirección IP del servidor", "val_send": "Pedir ser validador", "val_leave": "Dejar de ser validador",
+        "val_sent": "Petición enviada. Se decide en las próximas épocas.", "val_bad": "Ese servidor no responde con una clave de NINT válida. Revisa la dirección IP.",
         "lang": "EN",
     },
 }
@@ -449,6 +461,10 @@ def ventana(P):
                 filas.append(T("bal_start_done"))
             for x in filas:
                 etiqueta(v, x, 10, BLANCO).pack(anchor="w")
+            propio = sal.get("deposito_propio_unint")
+            if isinstance(propio, int) and propio > 0 and not (isinstance(da, dict) and da.get("falta_unint")):
+                boton(v, T("wd_btn"), lambda: retirar(v, nint_txt(propio, idi))).pack(anchor="w", pady=(6, 0))
+            boton(v, T("val_btn"), lambda: abrir_validador(v)).pack(anchor="w", pady=(6, 0))
         etiqueta(v, T("claim"), 9, GRIS).pack(anchor="w", pady=(12, 0))
         rc = tk.Frame(v, bg=NEGRO); rc.pack(anchor="w", fill="x")
         msg = etiqueta(v, T("claim_note"), 9, GRIS, wraplength=560, justify="left"); msg.pack(anchor="w", pady=(4, 0))
@@ -470,6 +486,47 @@ def ventana(P):
                     r.after(0, lambda: msg.config(text=T("net_err"), fg=ROJO))
             en_hilo(trabajo)
         boton(rc, T("claim_copy"), copiar_reclamo, primario=True).pack(side="left")
+
+    def peticion(padre, args, ok, aviso=None):
+        """Firma y envía una petición (nint_app.py) en otro hilo; ok/val_bad/net_err en aviso o en un mensaje."""
+        def trabajo():
+            try:
+                pr = P.app(*args, timeout=90)
+                d = json_ultima(pr.stdout)
+            except Exception:
+                pr, d = None, {}
+            if d.get("ok") or d.get("peticion"):
+                txt, color = T(ok), VERDE
+            elif pr is not None and pr.returncode not in (0, None) and "validador" in (pr.stderr or ""):
+                txt, color = T("val_bad"), ROJO
+            else:
+                txt, color = T("net_err"), ROJO
+            if aviso is not None:
+                r.after(0, lambda: aviso.config(text=txt, fg=color))
+            else:
+                r.after(0, lambda: messagebox.showinfo("NINT", txt, parent=padre))
+        en_hilo(trabajo)
+
+    def retirar(padre, cantidad_txt):
+        if messagebox.askokcancel("NINT", T("wd_q").format(n=cantidad_txt), parent=padre, icon="warning"):
+            peticion(padre, ("retirar", "--cantidad", "0"), "wd_sent")
+
+    def abrir_validador(padre):
+        v = tk.Toplevel(padre, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("val_title")); v.resizable(False, False)
+        etiqueta(v, T("val_note"), 10, BLANCO, wraplength=520, justify="left").pack(anchor="w")
+        etiqueta(v, T("val_ip"), 9, GRIS).pack(anchor="w", pady=(12, 0))
+        ip = tk.Entry(v, width=40, bg=PANEL, fg=BLANCO, insertbackground=BLANCO, relief="flat", font=F(10))
+        ip.pack(anchor="w", ipady=4)
+        aviso = etiqueta(v, "", 9, GRIS, wraplength=520, justify="left"); aviso.pack(anchor="w", pady=(8, 0))
+        fb = tk.Frame(v, bg=NEGRO); fb.pack(anchor="w", pady=(10, 0))
+
+        def pedir():
+            x = ip.get().strip()
+            if x:
+                aviso.config(text=T("loading"), fg=GRIS)
+                peticion(v, ("validador", "--ip", x), "val_sent", aviso)
+        boton(fb, T("val_send"), pedir, primario=True).pack(side="left")
+        boton(fb, T("val_leave"), lambda: peticion(v, ("dejar-validador",), "val_sent", aviso)).pack(side="left", padx=(8, 0))
 
     def abrir_votaciones():
         v = tk.Toplevel(r, bg=NEGRO, padx=20, pady=16); v.title("NINT · " + T("votes_title")); v.resizable(False, False)

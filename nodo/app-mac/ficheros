@@ -1,1 +1,1 @@
-nint_nodo.py nint_enlace.py nint_escalada.py nint_tesoreria.py nint_generador.py nint_generador_ia.py nint_motor.py nint_policy_v2.py nint_app.py casos.json modelos.json
+nint_nodo.py nint_enlace.py nint_escalada.py nint_tesoreria.py nint_generador.py nint_generador_ia.py nint_motor.py nint_policy_v2.py nint_app.py nint_peticiones.py casos.json modelos.json
